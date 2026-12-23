@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PlainRDP</string>
+    <string name="computer_name">Computer name or address</string>
+    <string name="connect">Connect</string>
+    <string name="not_built">Connecting isn\'t built yet.</string>
+</resources>
