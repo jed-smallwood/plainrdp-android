@@ -5,7 +5,9 @@ plugins {
 
 android {
     namespace = "io.github.jed_smallwood.plainrdp"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 2 }
+    }
 
     defaultConfig {
         // Can never change once the app is on Google Play.
