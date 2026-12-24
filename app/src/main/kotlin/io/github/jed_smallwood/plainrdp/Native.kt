@@ -1,0 +1,45 @@
+package io.github.jed_smallwood.plainrdp
+
+import android.graphics.Bitmap
+import androidx.annotation.Keep
+
+/** The C side, in native/jni.c. Text is UTF-8 bytes. */
+@Keep
+object Native {
+    init {
+        System.loadLibrary("plainrdp")
+    }
+
+    /** Where FreeRDP keeps the certificates it's told to remember. */
+    @JvmStatic external fun setHome(dir: ByteArray)
+
+    /** Takes FreeRDP arguments. Returns 0 if they're invalid. */
+    @JvmStatic external fun create(args: Array<ByteArray>, events: NativeEvents): Long
+
+    /** Connects and blocks until the session ends: FreeRDP's error, and the server's reason. */
+    @JvmStatic external fun run(session: Long): Array<ByteArray>
+
+    @JvmStatic external fun stop(session: Long)
+    @JvmStatic external fun resize(session: Long, width: Int, height: Int, scale: Int)
+
+    /** Only once [run] has returned. */
+    @JvmStatic external fun free(session: Long)
+}
+
+/** Called from the session's threads, never the main one. */
+@Keep
+interface NativeEvents {
+    /** The desktop has a new size: returns the bitmap to draw it into. */
+    fun onSurface(width: Int, height: Int): Bitmap?
+    fun onFrame()
+    fun onConnected()
+
+    /** Returns 1 to accept and remember, 2 to accept once, 0 to refuse. */
+    fun onCertificate(
+        host: ByteArray, port: Int, commonName: ByteArray, issuer: ByteArray,
+        fingerprint: ByteArray, changed: Boolean, oldFingerprint: ByteArray, flags: Int,
+    ): Int
+
+    /** Returns user name, password and domain, or null to cancel. */
+    fun onSignIn(username: ByteArray, domain: ByteArray): Array<ByteArray>?
+}

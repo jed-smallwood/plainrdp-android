@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -28,10 +30,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun ConnectScreen() {
+fun ConnectScreen(model: SessionModel, onConnect: (String) -> Unit) {
     var host by rememberSaveable { mutableStateOf("") }
-    var tried by rememberSaveable { mutableStateOf(false) }
-    val connect = { if (host.isNotBlank()) tried = true }
+    val connecting = model.phase == SessionModel.Phase.Connecting
+    val connect = { if (host.isNotBlank() && !connecting) onConnect(host) }
 
     Surface(Modifier.fillMaxSize()) {
         Box(Modifier.safeDrawingPadding().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -47,6 +49,7 @@ fun ConnectScreen() {
                     value = host,
                     onValueChange = { host = it },
                     modifier = Modifier.fillMaxWidth(),
+                    enabled = !connecting,
                     label = { Text(stringResource(R.string.computer_name)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -56,14 +59,24 @@ fun ConnectScreen() {
                     ),
                     keyboardActions = KeyboardActions(onGo = { connect() }),
                 )
-                Button(
-                    onClick = connect,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = host.isNotBlank(),
-                ) {
-                    Text(stringResource(R.string.connect))
+                if (connecting) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = model::disconnect, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                } else {
+                    Button(
+                        onClick = connect,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = host.isNotBlank(),
+                    ) {
+                        Text(stringResource(R.string.connect))
+                    }
                 }
-                if (tried) Text(stringResource(R.string.not_built))
+                model.ending?.let {
+                    Text(stringResource(it.title), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(it.message, model.host))
+                }
             }
         }
     }

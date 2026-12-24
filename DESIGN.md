@@ -22,24 +22,40 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 
 ## Parts
 
-| Part | Approach |
+| Part | Where |
 | --- | --- |
-| RDP | libfreerdp 3, cross-compiled with OpenSSL for `arm64-v8a` |
-| C layer | Adapted from the Linux app's `native/session.c` |
-| Threads | One native thread per session; input is queued to it, as on Linux |
-| Picture | Changed areas copied to a bitmap, drawn in a view that can zoom and pan |
-| Passwords | Encrypted with a key held in Android Keystore; never in `.rdp` files |
-| Connections | `.rdp` files, with the parser and its tests ported to Kotlin |
+| FreeRDP and OpenSSL, as static libraries | `native/build-deps.sh` builds them into `native/deps` |
+| One session over libfreerdp | `native/session.c`, adapted from the Linux app |
+| JNI bridge | `native/jni.c` and `Native.kt` |
+| A session's thread, prompts and arguments | `Session.kt` |
+| What the screen shows | `SessionModel.kt`, which outlives the activity |
+| Screens | `ConnectScreen.kt`, `Questions.kt`, `SessionScreen.kt`, `DesktopView.kt` |
+| How a session ended, in words | `Ending.kt` |
 
-Changes `session.c` needs:
+How it fits together:
 
-- `pr_key` takes XKB keycodes, so Android key codes need their own mapping.
-- File copy and paste uses FUSE, which apps can't use. Leave it out at first.
-- It tells the server it is a Wayland client; say Android instead.
-- Clipboard pictures call `pr_dib_to_png` and `pr_png_to_dib`, which are in Rust.
+- Everything native links into one `libplainrdp.so`, for `arm64-v8a` (tablets)
+  and `x86_64` (the emulator).
+- FreeRDP draws into its own buffer. `jni.c` copies each changed area into a
+  bitmap, which `DesktopView` scales to fit. If that's too slow on the tablet,
+  draw to a `SurfaceView` instead.
+- WinPR has a `JNI_OnLoad` of its own, which it needs for time zones and text.
+  `build-deps.sh` renames it so the app's can call it.
+- FreeRDP is built without H.264, so servers send its other codecs. The
+  tablet's hardware decoder (MediaCodec) is the way to add it.
+- Passwords are asked for each time and not stored yet. They will be encrypted
+  with a key held in Android Keystore, never in `.rdp` files.
+
+Still to carry over from the Linux app:
+
+- Keys: `pr_key` takes evdev scan codes plus 8. Android's
+  `KeyEvent.getScanCode()` should give the evdev codes for hardware keyboards.
+- Clipboard. File copy and paste uses FUSE, which apps can't use, so leave it
+  out. Pictures need `pr_dib_to_png` and `pr_png_to_dib`, which are in Rust.
+- Pointer shapes, for trackpads and mice.
 
 On Linux each session is its own process, so a crash ends only that session.
-Here a native crash would end the app. Start in-process and revisit if needed.
+Here a native crash would end the app. Revisit if that happens in practice.
 
 ## Milestones
 

@@ -1,0 +1,36 @@
+package io.github.jed_smallwood.plainrdp
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SessionTest {
+    @Test fun knownErrors() {
+        assertEquals(R.string.sign_in_failed, classify("ERRCONNECT_LOGON_FAILURE", "")?.title)
+        assertEquals(R.string.not_found, classify("ERRCONNECT_DNS_NAME_NOT_FOUND", "")?.title)
+        assertEquals(R.string.no_answer, classify("ERRCONNECT_CONNECT_FAILED", "")?.title)
+        assertEquals(R.string.not_secure, classify("ERRCONNECT_TLS_CONNECT_FAILED", "")?.title)
+        assertEquals(R.string.access_denied, classify("ERRCONNECT_LOGON_TYPE_NOT_GRANTED", "")?.title)
+        assertEquals(R.string.connection_failed, classify("ERRCONNECT_SOMETHING_NEW", "")?.title)
+    }
+
+    @Test fun nothingToSay() {
+        assertNull(classify("", ""))
+        assertNull(classify("ERRCONNECT_CONNECT_CANCELLED", ""))
+        assertNull(classify("ERRCONNECT_SUCCESS", "ERRINFO_SUCCESS"))
+        assertNull(classify("", "ERRINFO_LOGOFF_BY_USER"))
+    }
+
+    @Test fun serverReasons() {
+        assertEquals(R.string.idle, classify("", "ERRINFO_IDLE_TIMEOUT")?.message)
+        assertEquals(R.string.opened_elsewhere, classify("", "ERRINFO_DISCONNECTED_BY_OTHERCONNECTION")?.message)
+    }
+
+    @Test fun argumentsKeepWidthEven() {
+        val args = arguments("r2d2", 2001, 1200, 150).map { it.decodeToString() }
+        assertTrue("/v:r2d2" in args)
+        assertTrue("/size:2000x1200" in args)
+        assertTrue("/scale-desktop:150" in args)
+    }
+}

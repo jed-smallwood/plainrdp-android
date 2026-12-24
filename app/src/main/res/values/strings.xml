@@ -1,7 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PlainRDP</string>
+    <string name="cancel">Cancel</string>
+
     <string name="computer_name">Computer name or address</string>
     <string name="connect">Connect</string>
-    <string name="not_built">Connecting isn\'t built yet.</string>
+
+    <string name="disconnect_title">Disconnect from %1$s?</string>
+    <string name="disconnect_message">Your apps there may keep running.</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="stay">Stay</string>
+
+    <string name="sign_in_title">Sign in to %1$s</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="sign_in">Sign In</string>
+
+    <string name="check_certificate">Check the Certificate</string>
+    <string name="check_certificate_message">PlainRDP hasn\'t seen the certificate of %1$s before. Check it if you can, then connect.</string>
+    <string name="certificate_changed">Certificate Changed</string>
+    <string name="certificate_changed_message">The certificate of %1$s isn\'t the one it had before. This can mean someone is listening in. Only connect if you know why it changed.</string>
+    <string name="certificate_mismatch">It was issued for %1$s, not %2$s.</string>
+    <string name="certificate_computer">Computer: %1$s:%2$d</string>
+    <string name="certificate_issued_for">Issued for: %1$s</string>
+    <string name="certificate_issued_by">Issued by: %1$s</string>
+    <string name="certificate_fingerprint">Fingerprint: %1$s</string>
+    <string name="certificate_before">Before: %1$s</string>
+    <string name="connect_once">Connect Once</string>
+    <string name="always_trust">Always Trust</string>
+
+    <string name="access_denied">Access Denied</string>
+    <string name="access_denied_message">This account isn\'t allowed to sign in to %1$s remotely.</string>
+    <string name="sign_in_failed">Sign-in Failed</string>
+    <string name="sign_in_failed_message">The username or password is incorrect.</string>
+    <string name="account_unavailable">Account Unavailable</string>
+    <string name="account_unavailable_message">This account is locked, disabled or expired.</string>
+    <string name="password_expired">Password Expired</string>
+    <string name="password_expired_message">The password has expired and must be changed before signing in.</string>
+    <string name="not_found">Computer Not Found</string>
+    <string name="not_found_message">Couldn\'t find a computer named “%1$s”. Check the name and your network connection.</string>
+    <string name="not_secure">Secure Connection Failed</string>
+    <string name="not_secure_message">Couldn\'t set up an encrypted connection to %1$s.</string>
+    <string name="no_answer">Couldn\'t Connect</string>
+    <string name="no_answer_message">%1$s didn\'t respond. Make sure it\'s turned on, Remote Desktop is enabled, and the address is correct.</string>
+    <string name="connection_failed">Connection Failed</string>
+    <string name="connection_failed_message">Something went wrong while connected to %1$s.</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="opened_elsewhere">The session was opened from somewhere else.</string>
+    <string name="idle">The session was idle for too long.</string>
+    <string name="sign_in_timeout">Signing in took too long.</string>
 </resources>
