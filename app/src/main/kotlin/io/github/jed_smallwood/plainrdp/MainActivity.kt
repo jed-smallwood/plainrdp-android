@@ -29,7 +29,9 @@ class MainActivity : ComponentActivity() {
                 } else {
                     Overview(model, ::screen)
                 }
-                model.sessions.find { it.question != null }?.let { Question(it) }
+                model.sessions.find { it.question != null }?.let {
+                    Question(it, canSave = model.isSaved(it.connection))
+                }
             }
         }
     }

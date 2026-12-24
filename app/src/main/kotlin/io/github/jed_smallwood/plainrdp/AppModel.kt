@@ -1,6 +1,7 @@
 package io.github.jed_smallwood.plainrdp
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
@@ -10,9 +11,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.security.GeneralSecurityException
 
 /** What the app shows. Outlives the activity when it's recreated. */
 class AppModel(application: Application) : AndroidViewModel(application), OpenSession.Owner {
@@ -20,6 +24,8 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
     data class Screen(val width: Int, val height: Int, val scale: Int)
 
     private val store = ConnectionStore(File(application.filesDir, "connections.json"))
+    private val passwords = PasswordStore(File(application.filesDir, "passwords.json"))
+    private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val backgroundFile = BackgroundFile(application)
 
     var connections by mutableStateOf(store.load().inOrder())
@@ -29,12 +35,26 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
     /** The session that fills the screen. Null for the Overview. */
     var showing by mutableStateOf<OpenSession?>(null)
         private set
+
+    /** The ids of the connections that have a saved password. */
+    var withPassword by mutableStateOf(emptySet<String>())
+        private set
+
+    /** The sidebar shows only avatars. */
+    var compact by mutableStateOf(settings.getBoolean(COMPACT, false))
+        private set
     var background by mutableStateOf<Bitmap?>(null)
         private set
 
     init {
         Native.setHome(application.filesDir.path.encodeToByteArray())
         viewModelScope.launch { background = backgroundFile.load() }
+        viewModelScope.launch { withPassword = withContext(Dispatchers.IO) { passwords.ids() } }
+    }
+
+    fun toggleCompact() {
+        compact = !compact
+        settings.edit().putBoolean(COMPACT, compact).apply()
     }
 
     /** Goes to the connection's session, or starts one. */
@@ -73,14 +93,46 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
 
     fun isSaved(connection: Connection) = connections.any { it.id == connection.id }
 
-    /** Adds the connection, or changes the one with its id. */
-    fun save(connection: Connection) {
+    /**
+     * Adds the connection, or changes the one with its id. Null leaves its
+     * password as it is, and an empty one forgets it.
+     */
+    fun save(connection: Connection, password: String? = null) {
         store(connections.filter { it.id != connection.id } + connection)
         sessions.find { it.connection.id == connection.id }?.connection = connection
+        if (password != null) setPassword(connection, password)
+    }
+
+    private fun setPassword(connection: Connection, password: String) {
+        sessions.find { it.connection.id == connection.id }?.passwordChanged()
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    if (password.isEmpty()) passwords.remove(connection.id)
+                    else passwords.set(connection.id, password)
+                    true
+                } catch (_: IOException) {
+                    false
+                } catch (_: GeneralSecurityException) {
+                    false
+                }
+            }
+            if (!saved) toast(R.string.password_not_saved)
+            withPassword = withContext(Dispatchers.IO) { passwords.ids() }
+        }
+    }
+
+    override fun findPassword(connection: Connection, onFound: (String?) -> Unit) {
+        viewModelScope.launch {
+            onFound(withContext(Dispatchers.IO) { passwords.get(connection.id) })
+        }
     }
 
     /** Its session, if one is open, carries on. */
-    fun remove(connection: Connection) = store(connections.filter { it.id != connection.id })
+    fun remove(connection: Connection) {
+        store(connections.filter { it.id != connection.id })
+        setPassword(connection, "")
+    }
 
     private fun store(changed: List<Connection>) {
         connections = changed.inOrder()
@@ -110,9 +162,12 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
         // Unless the user has moved on to another one.
         if (showing == null) showing = session
         val connection = session.connection
-        if (connection.username.isEmpty() && session.signedInAs.isNotEmpty()) {
-            val known = connection.copy(username = session.signedInAs)
-            if (isSaved(connection)) save(known) else session.connection = known
+        val password = session.passwordToSave
+        val username = session.signedInAs
+        // The saved password must stay with the name it belongs to.
+        if (username.isNotEmpty() && (connection.username.isEmpty() || password != null)) {
+            val known = connection.copy(username = username)
+            if (isSaved(connection)) save(known, password) else session.connection = known
         }
     }
 
@@ -126,4 +181,8 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
 
     private fun toast(message: Int) =
         Toast.makeText(getApplication(), message, Toast.LENGTH_LONG).show()
+
+    private companion object {
+        const val COMPACT = "compact-sidebar"
+    }
 }

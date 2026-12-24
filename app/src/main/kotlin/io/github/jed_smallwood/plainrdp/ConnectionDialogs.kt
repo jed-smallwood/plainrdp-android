@@ -12,12 +12,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,17 +49,26 @@ import androidx.compose.ui.unit.dp
 fun ConnectionEditor(
     connection: Connection,
     saved: Boolean,
-    onSave: (Connection) -> Unit,
+    hasPassword: Boolean,
+    /** The password is null if it's to stay as it is, and empty to forget it. */
+    onSave: (Connection, password: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var edited by remember { mutableStateOf(connection) }
     val first = remember { FocusRequester() }
-    val save = { if (edited.host.isNotBlank()) onSave(edited.trimmed()) }
+    // Not saved with the screen's state, which can reach the disk.
+    val password = remember { TextFieldState() }
+    var forget by remember { mutableStateOf(false) }
+    val save = {
+        if (edited.host.isNotBlank()) {
+            onSave(edited.trimmed(), password.text.toString().ifEmpty { if (forget) "" else null })
+        }
+    }
     LaunchedEffect(Unit) { if (connection.host.isEmpty()) first.requestFocus() }
 
     AlertDialog(
         // A stray tap shouldn't lose what was typed.
-        onDismissRequest = { if (edited == connection) onDismiss() },
+        onDismissRequest = { if (edited == connection && password.text.isEmpty() && !forget) onDismiss() },
         title = { Text(stringResource(if (saved) R.string.edit_connection else R.string.add_connection)) },
         text = {
             Column(
@@ -96,9 +106,28 @@ fun ConnectionEditor(
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
                         autoCorrectEnabled = false,
+                        imeAction = ImeAction.Next,
+                    ),
+                )
+                val keeping = hasPassword && !forget
+                OutlinedSecureTextField(
+                    state = password,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.password_optional)) },
+                    supportingText = {
+                        Text(stringResource(if (keeping) R.string.password_saved else R.string.password_asked))
+                    },
+                    trailingIcon = if (keeping) {
+                        { TextButton(onClick = { forget = true }) { Text(stringResource(R.string.forget)) } }
+                    } else {
+                        null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Done,
                     ),
-                    keyboardActions = KeyboardActions(onDone = { save() }),
+                    onKeyboardAction = { save() },
                 )
                 ColorChoice(edited.color) { edited = edited.copy(chosenColor = it) }
             }

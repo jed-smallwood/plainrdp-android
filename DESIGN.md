@@ -32,7 +32,7 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 | One session over libfreerdp | `native/session.c`, adapted from the Linux app |
 | JNI bridge | `native/jni.c` and `Native.kt` |
 | A session's thread, prompts and arguments | `Session.kt` |
-| Saved connections | `Connection.kt` |
+| Saved connections and passwords | `Connection.kt`, `PasswordStore.kt` |
 | What the app shows | `AppModel.kt`, which outlives the activity, and `OpenSession.kt` |
 | The Overview | `Overview.kt`, `Sidebar.kt`, `Avatar.kt`, `BackgroundFile.kt` |
 | A session's screen | `SessionScreen.kt`, `DesktopView.kt` |
@@ -64,8 +64,10 @@ How it fits together:
   tablet's hardware decoder (MediaCodec) is the way to add it.
 - Several sessions run at once, each on its own thread. Back goes to the
   Overview, which redraws their pictures four times a second.
-- Passwords are asked for each time and not stored yet. They will be encrypted
-  with a key held in Android Keystore, never in the connections file.
+- Passwords are saved only if the user asks, and only once they have worked or
+  were typed into the connection's settings. They're encrypted with a key held
+  in Android Keystore, in a file apart from the connections. A saved password
+  that is refused isn't tried again; the user is asked instead.
 
 Still to carry over from the Linux app:
 

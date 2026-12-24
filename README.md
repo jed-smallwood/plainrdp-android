@@ -2,7 +2,7 @@
 
 Remote desktop for Android tablets. Save the computers you use, open several at
 once, and see them all live in the Overview. This is early work: there's no
-sound or clipboard, and passwords aren't saved.
+sound or clipboard.
 
 In a session:
 

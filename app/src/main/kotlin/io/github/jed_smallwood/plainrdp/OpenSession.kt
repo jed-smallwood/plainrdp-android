@@ -17,6 +17,9 @@ class OpenSession(connection: Connection, private val owner: Owner) {
     interface Owner {
         fun onConnected(session: OpenSession)
 
+        /** Answers with the connection's saved password, or null. On the main thread. */
+        fun findPassword(connection: Connection, onFound: (String?) -> Unit)
+
         /** [OpenSession.ending] says why, if that needs saying. */
         fun onEnded(session: OpenSession)
     }
@@ -39,6 +42,14 @@ class OpenSession(connection: Connection, private val owner: Owner) {
     var signedInAs = ""
         private set
 
+    /** The password to save once it has proved right, if the user wants that. */
+    var passwordToSave: String? = null
+        private set
+
+    /** The saved password was refused, so ask instead of trying it again. */
+    private var savedPasswordFailed = false
+    private var usedSavedPassword = false
+
     /** Called on the session's threads when the desktop's picture changes. */
     @Volatile var onFrame: (() -> Unit)? = null
 
@@ -50,10 +61,17 @@ class OpenSession(connection: Connection, private val owner: Owner) {
     fun start(width: Int, height: Int, scale: Int) {
         phase = Phase.Connecting
         ending = null
+        passwordToSave = null
+        usedSavedPassword = false
         val session = Session(connection.host, width, height, scale, listener)
         this.session = session
         input = RemoteInput(session)
         session.start()
+    }
+
+    /** The saved password was changed. */
+    fun passwordChanged() {
+        savedPasswordFailed = false
     }
 
     fun stop() {
@@ -70,9 +88,10 @@ class OpenSession(connection: Connection, private val owner: Owner) {
         session?.answerCertificate(answer)
     }
 
-    fun answerSignIn(answer: SignIn?) {
+    fun answerSignIn(answer: SignIn?, save: Boolean) {
         question = null
         if (answer != null) signedInAs = answer.username
+        passwordToSave = answer?.password.takeIf { save }
         session?.answerSignIn(answer)
     }
 
@@ -88,6 +107,7 @@ class OpenSession(connection: Connection, private val owner: Owner) {
 
         override fun onConnected() {
             phase = Phase.Connected
+            savedPasswordFailed = false
             owner.onConnected(this@OpenSession)
         }
 
@@ -96,13 +116,29 @@ class OpenSession(connection: Connection, private val owner: Owner) {
         }
 
         override fun onSignIn(username: String, domain: String) {
-            question = Question.AskSignIn(
-                username.ifEmpty { signedInAs.ifEmpty { connection.username } }, domain,
-            )
+            val name = username.ifEmpty { signedInAs.ifEmpty { connection.username } }
+            val ask = { question = Question.AskSignIn(name, domain) }
+            // Asked again in the same attempt means that it was wrong.
+            if (name.isEmpty() || savedPasswordFailed || usedSavedPassword) return ask()
+            val asking = session
+            owner.findPassword(connection) { password ->
+                when {
+                    // It ended or was closed meanwhile.
+                    asking == null || session !== asking -> {}
+                    password == null -> ask()
+                    else -> {
+                        usedSavedPassword = true
+                        asking.answerSignIn(SignIn(name, password, domain))
+                    }
+                }
+            }
         }
 
         override fun onEnded(error: String, info: String) {
             ending = classify(error, info, connected = phase == Phase.Connected)
+            // Only the account's own errors: a computer that's off says nothing about it.
+            if (usedSavedPassword && ending?.title == R.string.sign_in_failed) savedPasswordFailed = true
+            passwordToSave = null
             session = null
             input = null
             question = null

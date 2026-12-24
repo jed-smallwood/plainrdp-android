@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -83,7 +82,8 @@ fun Overview(model: AppModel, screen: () -> AppModel.Screen) {
                     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
                         Sidebar(
                             model, screen,
-                            Modifier.width(300.dp).fillMaxHeight().safeDrawingPadding(),
+                            Modifier.fillMaxHeight().safeDrawingPadding(),
+                            canCollapse = true,
                         )
                     }
                     Sessions(model, screen, Modifier.weight(1f).fillMaxHeight())
@@ -177,7 +177,8 @@ private fun Sessions(model: AppModel, screen: () -> AppModel.Screen, modifier: M
         ConnectionEditor(
             connection,
             saved = false,
-            onSave = { model.save(it); saving = null },
+            hasPassword = false,
+            onSave = { it, password -> model.save(it, password); saving = null },
             onDismiss = { saving = null },
         )
     }
