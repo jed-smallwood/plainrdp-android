@@ -1,7 +1,10 @@
 # PlainRDP for Android
 
-Remote desktop for Android tablets. This is early work: you can connect and use
-the desktop, but nothing is saved, and there's no sound or clipboard.
+Remote desktop for Android tablets. Save the computers you use, open several at
+once, and see them all live in the Overview. This is early work: there's no
+sound or clipboard, and passwords aren't saved.
+
+In a session:
 
 | To | Do this |
 | --- | --- |
@@ -11,7 +14,7 @@ the desktop, but nothing is saved, and there's no sound or clipboard.
 | Zoom | Pinch; then drag with two fingers to move around |
 | Type | Tap the keyboard button, which slides along the edge |
 | Press Ctrl+C and the like | Tap Ctrl, then C. Touch and hold Ctrl to keep it down |
-| Disconnect | Go back |
+| Go to the Overview | Go back. The session stays open; close it there |
 
 Hardware keyboards, mice and trackpads work too.
 

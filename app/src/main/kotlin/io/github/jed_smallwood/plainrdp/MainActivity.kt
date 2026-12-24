@@ -5,32 +5,31 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.key
 
 class MainActivity : ComponentActivity() {
-    private val model by viewModels<SessionModel>()
+    private val model by viewModels<AppModel>()
+
+    /** As large as Android draws its own interface, within what RDP allows. */
+    private val scale get() = (resources.displayMetrics.density * 100).toInt().coerceIn(100, 500)
+
+    private fun screen(): AppModel.Screen {
+        val window = windowManager.currentWindowMetrics.bounds
+        return AppModel.Screen(window.width(), window.height(), scale)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // As large as Android draws its own interface, within what RDP allows.
-        val scale = (resources.displayMetrics.density * 100).toInt().coerceIn(100, 500)
         setContent {
             PlainRdpTheme {
-                if (model.phase == SessionModel.Phase.Connected) {
-                    SessionScreen(model, scale)
+                val showing = model.showing
+                if (showing != null) {
+                    key(showing) { SessionScreen(showing, scale, onBack = model::showOverview) }
                 } else {
-                    ConnectScreen(model) { host ->
-                        val window = windowManager.currentWindowMetrics.bounds
-                        model.connect(host, window.width(), window.height(), scale)
-                    }
+                    Overview(model, ::screen)
                 }
-                when (val question = model.question) {
-                    is SessionModel.Question.CheckCertificate ->
-                        CertificateDialog(question.certificate, model::answerCertificate)
-                    is SessionModel.Question.AskSignIn ->
-                        SignInDialog(model.host, question.username, question.domain, model::answerSignIn)
-                    null -> {}
-                }
+                model.sessions.find { it.question != null }?.let { Question(it) }
             }
         }
     }

@@ -10,8 +10,12 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 - **Standard Android, released on Google Play.** No Amazon APIs, and no
   dependency on Google Play services at run time.
 - **Separate from the Linux app.** Useful code is copied once and then diverges.
-  Fixes that matter to both are carried across by hand. Connections move
-  between the apps as `.rdp` files.
+  Fixes that matter to both are carried across by hand.
+- **No `.rdp` files for now.** The Linux app keeps its connections in them; here
+  they're in one JSON file of the app's own. Import and export can come later
+  if someone needs to move connections between devices.
+- **Looks like PlainRDP.** Logo, icon and colours come from the brand kit
+  (`PlainRDP-Assets`). Text is in the tablet's own font, as the kit asks.
 - **Kotlin, Jetpack Compose and a little C.** The C is a small layer over
   libfreerdp called through JNI. No Rust: it would add a third language and
   toolchain for little gain.
@@ -28,8 +32,11 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 | One session over libfreerdp | `native/session.c`, adapted from the Linux app |
 | JNI bridge | `native/jni.c` and `Native.kt` |
 | A session's thread, prompts and arguments | `Session.kt` |
-| What the screen shows | `SessionModel.kt`, which outlives the activity |
-| Screens | `ConnectScreen.kt`, `Questions.kt`, `SessionScreen.kt`, `DesktopView.kt` |
+| Saved connections | `Connection.kt` |
+| What the app shows | `AppModel.kt`, which outlives the activity, and `OpenSession.kt` |
+| The Overview | `Overview.kt`, `Sidebar.kt`, `Avatar.kt`, `BackgroundFile.kt` |
+| A session's screen | `SessionScreen.kt`, `DesktopView.kt` |
+| Dialogs | `Questions.kt`, `ConnectionDialogs.kt` |
 | What the user does, as RDP input | `RemoteInput.kt`, `Keys.kt` |
 | Fingers; mouse and trackpad | `TouchInput.kt`, `MouseInput.kt` |
 | Zooming and panning | `Viewport.kt` |
@@ -55,8 +62,10 @@ How it fits together:
   The key bar is the way to send those.
 - FreeRDP is built without H.264, so servers send its other codecs. The
   tablet's hardware decoder (MediaCodec) is the way to add it.
+- Several sessions run at once, each on its own thread. Back goes to the
+  Overview, which redraws their pictures four times a second.
 - Passwords are asked for each time and not stored yet. They will be encrypted
-  with a key held in Android Keystore, never in `.rdp` files.
+  with a key held in Android Keystore, never in the connections file.
 
 Still to carry over from the Linux app:
 
@@ -73,10 +82,10 @@ Here a native crash would end the app. Revisit if that happens in practice.
    certificate prompts; the desktop full screen at a readable scale.
 2. **Control.** Tap, drag, right-click, scroll and pinch; on-screen keyboard
    with a Ctrl/Alt/Win row; hardware keyboard and trackpad.
-3. **Keep.** Saved connections and passwords, `.rdp` import and export, text
-   clipboard, reconnecting after Android suspends the app.
-4. **PlainRDP.** Avatars, several sessions, the Overview.
-5. **Release.** Final icon, privacy policy, Play listing and testing.
+3. **Keep.** Saved connections and passwords, text clipboard, reconnecting after
+   Android suspends the app.
+4. **PlainRDP.** Avatars, several sessions, the Overview, the brand kit.
+5. **Release.** Privacy policy, Play listing and testing.
 
 Milestones 1 and 2 decide whether the rest is worth building.
 

@@ -7,9 +7,10 @@ data class Ending(@StringRes val title: Int, @StringRes val message: Int)
 
 /**
  * Maps FreeRDP's error (such as ERRCONNECT_LOGON_FAILURE) and the server's
- * reason (such as ERRINFO_IDLE_TIMEOUT). Null if there's nothing to say.
+ * reason (such as ERRINFO_IDLE_TIMEOUT). [connected] says the desktop was
+ * already open. Null if there's nothing to say.
  */
-fun classify(error: String, info: String): Ending? {
+fun classify(error: String, info: String, connected: Boolean = false): Ending? {
     fun error(vararg names: String) = names.any { it in error }
     fun info(vararg names: String) = names.any { it in info }
 
@@ -27,6 +28,8 @@ fun classify(error: String, info: String): Ending? {
             Ending(R.string.not_found, R.string.not_found_message)
         error("TLS_CONNECT_FAILED", "SECURITY_NEGO_CONNECT_FAILED") ->
             Ending(R.string.not_secure, R.string.not_secure_message)
+        connected && error("CONNECT_TRANSPORT_FAILED", "CONNECT_FAILED") ->
+            Ending(R.string.connection_lost, R.string.connection_lost_message)
         error("CONNECT_TRANSPORT_FAILED", "CONNECT_FAILED", "CONNECT_TIMEOUT") ->
             Ending(R.string.no_answer, R.string.no_answer_message)
         // Refusing the certificate or cancelling the sign-in.

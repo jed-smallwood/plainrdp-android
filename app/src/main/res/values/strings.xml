@@ -3,13 +3,49 @@
     <string name="app_name">PlainRDP</string>
     <string name="cancel">Cancel</string>
 
-    <string name="computer_name">Computer name or address</string>
+    <string name="save">Save</string>
+    <string name="save_failed">Couldn\'t save your connections. The tablet may be out of storage.</string>
+
+    <string name="quick_connect">Quick Connect</string>
+    <string name="connections">Connections</string>
+    <string name="no_connections">Add the computers you use often.</string>
     <string name="connect">Connect</string>
+    <string name="connected">Connected</string>
+    <string name="more_for">More for %1$s</string>
+    <string name="edit">Edit</string>
+    <string name="remove">Remove</string>
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_message">This only takes it off your list. The computer isn\'t affected.</string>
+
+    <string name="add_connection">Add Connection</string>
+    <string name="edit_connection">Edit Connection</string>
+    <string name="computer_name">Computer name or address</string>
+    <string name="connection_name">Name (optional)</string>
+    <string name="username_optional">Username (optional)</string>
+    <string name="blue">Blue</string>
+    <string name="purple">Purple</string>
+    <string name="pink">Pink</string>
+    <string name="red">Red</string>
+    <string name="orange">Orange</string>
+    <string name="green">Green</string>
+    <string name="teal">Teal</string>
+    <string name="graphite">Graphite</string>
+
+    <string name="no_sessions">No Open Sessions</string>
+    <string name="no_sessions_message">Choose a connection, or type a computer\'s name in Quick Connect.</string>
+    <string name="show_session">Show</string>
+    <string name="connecting">Connecting…</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="disconnect_from">Disconnect from %1$s</string>
+    <string name="close_named">Close %1$s</string>
+    <string name="background_picture">Background Picture</string>
+    <string name="choose_background">Choose Background Picture…</string>
+    <string name="remove_background">Remove Background Picture</string>
+    <string name="background_failed">Couldn\'t open that picture.</string>
 
     <string name="disconnect_title">Disconnect from %1$s?</string>
     <string name="disconnect_message">Your apps there may keep running.</string>
     <string name="disconnect">Disconnect</string>
-    <string name="stay">Stay</string>
 
     <string name="show_keyboard">Show Keyboard</string>
     <string name="hide_keyboard">Hide Keyboard</string>
@@ -53,6 +89,8 @@
     <string name="not_secure_message">Couldn\'t set up an encrypted connection to %1$s.</string>
     <string name="no_answer">Couldn\'t Connect</string>
     <string name="no_answer_message">%1$s didn\'t respond. Make sure it\'s turned on, Remote Desktop is enabled, and the address is correct.</string>
+    <string name="connection_lost">Connection Lost</string>
+    <string name="connection_lost_message">The connection to %1$s was interrupted. Your apps there may still be running.</string>
     <string name="connection_failed">Connection Failed</string>
     <string name="connection_failed_message">Something went wrong while connected to %1$s.</string>
     <string name="disconnected">Disconnected</string>

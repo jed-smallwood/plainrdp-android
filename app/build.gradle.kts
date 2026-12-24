@@ -42,4 +42,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     testImplementation(libs.junit)
+    // Android has this built in, but unit tests only get stubs of it.
+    testImplementation(libs.json)
 }

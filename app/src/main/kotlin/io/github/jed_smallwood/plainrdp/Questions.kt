@@ -13,11 +13,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,6 +82,9 @@ fun SignInDialog(host: String, username: String, domain: String, onAnswer: (Sign
     var name by remember { mutableStateOf(username) }
     // Not saved with the screen's state, which can reach the disk.
     val password = remember { TextFieldState() }
+    val nameFocus = remember { FocusRequester() }
+    val passwordFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { (if (username.isEmpty()) nameFocus else passwordFocus).requestFocus() }
     val signIn = {
         if (name.isNotBlank()) onAnswer(SignIn(name.trim(), password.text.toString(), domain))
     }
@@ -90,12 +97,14 @@ fun SignInDialog(host: String, username: String, domain: String, onAnswer: (Sign
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
+                    modifier = Modifier.focusRequester(nameFocus),
                     label = { Text(stringResource(R.string.username)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
                 )
                 OutlinedSecureTextField(
                     state = password,
+                    modifier = Modifier.focusRequester(passwordFocus),
                     label = { Text(stringResource(R.string.password)) },
                     keyboardOptions = KeyboardOptions(
                         autoCorrectEnabled = false,
@@ -115,4 +124,17 @@ fun SignInDialog(host: String, username: String, domain: String, onAnswer: (Sign
             TextButton(onClick = { onAnswer(null) }) { Text(stringResource(R.string.cancel)) }
         },
     )
+}
+
+/** What a session is waiting to be told, if anything. */
+@Composable
+fun Question(session: OpenSession) = key(session) {
+    when (val question = session.question) {
+        is OpenSession.Question.CheckCertificate ->
+            CertificateDialog(question.certificate, session::answerCertificate)
+        is OpenSession.Question.AskSignIn -> SignInDialog(
+            session.connection.title, question.username, question.domain, session::answerSignIn,
+        )
+        null -> {}
+    }
 }

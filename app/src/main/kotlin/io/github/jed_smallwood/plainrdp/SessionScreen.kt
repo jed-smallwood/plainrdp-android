@@ -11,11 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,14 +38,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.roundToInt
 
-/** The remote desktop, full screen. Back asks before disconnecting. */
+/** A session's desktop, full screen. */
 @Composable
-fun SessionScreen(model: SessionModel, scale: Int) {
-    var leaving by remember { mutableStateOf(false) }
+fun SessionScreen(session: OpenSession, scale: Int, onBack: () -> Unit) {
     var typing by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val desktop = remember { DesktopView(context) }
-    BackHandler { if (typing) typing = false else leaving = true }
+    BackHandler { if (typing) typing = false else onBack() }
     HideSystemBars()
 
     LaunchedEffect(typing) { if (typing) desktop.showKeyboard() }
@@ -67,18 +63,21 @@ fun SessionScreen(model: SessionModel, scale: Int) {
         AndroidView(
             factory = {
                 desktop.apply {
-                    onResize = { width, height -> model.resize(width, height, scale) }
-                    model.onFrame = { postInvalidateOnAnimation() }
+                    onResize = { width, height -> session.resize(width, height, scale) }
+                    session.onFrame = { postInvalidateOnAnimation() }
                 }
             },
             modifier = Modifier.fillMaxSize(),
-            onRelease = { model.onFrame = null },
+            onRelease = {
+                session.onFrame = null
+                it.input?.releaseAll()
+            },
             update = {
-                it.desktop = model.desktop
-                it.input = model.input
+                it.desktop = session.desktop
+                it.input = session.input
             },
         )
-        val input = model.input
+        val input = session.input
         if (typing && input != null) {
             DisposableEffect(Unit) { onDispose { desktop.setCover(0) } }
             Box(
@@ -92,22 +91,6 @@ fun SessionScreen(model: SessionModel, scale: Int) {
         } else {
             KeyboardButton(Modifier.align(Alignment.CenterEnd)) { typing = true }
         }
-    }
-
-    if (leaving) {
-        AlertDialog(
-            onDismissRequest = { leaving = false },
-            title = { Text(stringResource(R.string.disconnect_title, model.host)) },
-            text = { Text(stringResource(R.string.disconnect_message)) },
-            confirmButton = {
-                TextButton(onClick = { leaving = false; model.disconnect() }) {
-                    Text(stringResource(R.string.disconnect))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { leaving = false }) { Text(stringResource(R.string.stay)) }
-            },
-        )
     }
 }
 

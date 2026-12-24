@@ -15,6 +15,12 @@ class SessionTest {
         assertEquals(R.string.connection_failed, classify("ERRCONNECT_SOMETHING_NEW", "")?.title)
     }
 
+    @Test fun droppedSessions() {
+        val error = "ERRCONNECT_CONNECT_TRANSPORT_FAILED"
+        assertEquals(R.string.no_answer, classify(error, "")?.title)
+        assertEquals(R.string.connection_lost, classify(error, "", connected = true)?.title)
+    }
+
     @Test fun nothingToSay() {
         assertNull(classify("", ""))
         assertNull(classify("ERRCONNECT_CONNECT_CANCELLED", ""))
