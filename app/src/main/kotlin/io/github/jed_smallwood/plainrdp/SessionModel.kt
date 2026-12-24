@@ -32,6 +32,10 @@ class SessionModel(application: Application) : AndroidViewModel(application) {
     /** Called on the session's threads when the desktop's picture changes. */
     @Volatile var onFrame: (() -> Unit)? = null
 
+    /** What the user does in the session. New for each one. */
+    var input by mutableStateOf<RemoteInput?>(null)
+        private set
+
     private var session: Session? = null
 
     init {
@@ -43,7 +47,10 @@ class SessionModel(application: Application) : AndroidViewModel(application) {
         this.host = host.trim()
         ending = null
         phase = Phase.Connecting
-        session = Session(this.host, width, height, scale, listener).also { it.start() }
+        session = Session(this.host, width, height, scale, listener).also {
+            input = RemoteInput(it)
+            it.start()
+        }
     }
 
     fun disconnect() {
@@ -92,6 +99,7 @@ class SessionModel(application: Application) : AndroidViewModel(application) {
 
         override fun onEnded(error: String, info: String) {
             session = null
+            input = null
             question = null
             desktop = null
             phase = Phase.Idle

@@ -33,7 +33,7 @@ class Session(
     private val height: Int,
     private val scale: Int,
     private val listener: Listener,
-) {
+) : RemoteInput.Sink {
     interface Listener {
         fun onDesktop(bitmap: Bitmap)
 
@@ -83,6 +83,22 @@ class Session(
 
     fun resize(width: Int, height: Int, scale: Int) {
         synchronized(lock) { if (handle != 0L) Native.resize(handle, width, height, scale) }
+    }
+
+    override fun key(down: Boolean, repeat: Boolean, evdev: Int) {
+        synchronized(lock) { if (handle != 0L) Native.key(handle, down, repeat, evdev) }
+    }
+
+    override fun text(text: String) {
+        synchronized(lock) { if (handle != 0L) Native.text(handle, text.toCharArray()) }
+    }
+
+    override fun mouse(ext: Boolean, flags: Int, x: Int, y: Int) {
+        synchronized(lock) { if (handle != 0L) Native.mouse(handle, ext, flags, x, y) }
+    }
+
+    override fun locks(flags: Int) {
+        synchronized(lock) { if (handle != 0L) Native.locks(handle, flags) }
     }
 
     fun answerCertificate(answer: CertificateAnswer) {

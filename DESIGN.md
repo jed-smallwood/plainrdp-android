@@ -30,6 +30,10 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 | A session's thread, prompts and arguments | `Session.kt` |
 | What the screen shows | `SessionModel.kt`, which outlives the activity |
 | Screens | `ConnectScreen.kt`, `Questions.kt`, `SessionScreen.kt`, `DesktopView.kt` |
+| What the user does, as RDP input | `RemoteInput.kt`, `Keys.kt` |
+| Fingers; mouse and trackpad | `TouchInput.kt`, `MouseInput.kt` |
+| Zooming and panning | `Viewport.kt` |
+| On-screen keyboard and the keys it lacks | `TypingConnection.kt`, `KeyBar.kt` |
 | How a session ended, in words | `Ending.kt` |
 
 How it fits together:
@@ -41,6 +45,14 @@ How it fits together:
   draw to a `SurfaceView` instead.
 - WinPR has a `JNI_OnLoad` of its own, which it needs for time zones and text.
   `build-deps.sh` renames it so the app's can call it.
+- Input goes into a queue in `session.c`, and the session's thread sends it.
+- Hardware keys go by position (Linux key codes), so the remote computer's
+  layout applies. The on-screen keyboard sends characters, except while Ctrl,
+  Alt or Win is held: then it presses the keys of a US layout.
+- `DesktopView` takes keys before the on-screen keyboard sees them, since that
+  can swallow some and leave them stuck in the session.
+- Android keeps some shortcuts for itself, such as Win, Alt+Tab and Ctrl+Space.
+  The key bar is the way to send those.
 - FreeRDP is built without H.264, so servers send its other codecs. The
   tablet's hardware decoder (MediaCodec) is the way to add it.
 - Passwords are asked for each time and not stored yet. They will be encrypted
@@ -48,8 +60,6 @@ How it fits together:
 
 Still to carry over from the Linux app:
 
-- Keys: `pr_key` takes evdev scan codes plus 8. Android's
-  `KeyEvent.getScanCode()` should give the evdev codes for hardware keyboards.
 - Clipboard. File copy and paste uses FUSE, which apps can't use, so leave it
   out. Pictures need `pr_dib_to_png` and `pr_png_to_dib`, which are in Rust.
 - Pointer shapes, for trackpads and mice.

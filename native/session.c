@@ -27,11 +27,30 @@
 #include <freerdp/graphics.h>
 
 #include <winpr/crt.h>
+#include <winpr/input.h>
 #include <winpr/string.h>
 #include <winpr/synch.h>
 #include <winpr/sysinfo.h>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "plainrdp", __VA_ARGS__)
+
+typedef enum
+{
+	PR_INPUT_KEY,
+	PR_INPUT_CHAR,
+	PR_INPUT_MOUSE,
+	PR_INPUT_MOUSE_EXT,
+	PR_INPUT_LOCKS
+} PrInputType;
+
+typedef struct
+{
+	PrInputType type;
+	BOOL down, repeat;
+	/* The key code, character, or flags. */
+	UINT32 value;
+	UINT16 x, y;
+} PrInput;
 
 struct PrContext
 {
@@ -51,6 +70,14 @@ struct PrContext
 	BOOL resize_pending;
 	UINT32 resize_w, resize_h, resize_scale;
 	UINT64 layout_sent_ms; /* session loop's thread only */
+
+	/* What the user did, in order; written on any thread, so hold input_lock. */
+	CRITICAL_SECTION input_lock;
+	BOOL input_lock_ready;
+	PrInput* input;
+	size_t input_len, input_size;
+	/* Modifiers held down in the session. Session loop's thread only. */
+	UINT32 held;
 };
 
 static PrContext* pr_ctx(rdpContext* context)
@@ -217,6 +244,179 @@ static UINT pr_disp_caps(DispClientContext* disp, UINT32 max_monitors, UINT32 a,
 }
 
 /* ------------------------------------------------------------------------ */
+/* Input. The app adds to a queue; the session loop sends it, since sending
+ * can block and FreeRDP expects it on that thread. */
+
+/* Bits of PrContext.held: left and right are separate. */
+enum
+{
+	HELD_SHIFT = 0x03,
+	HELD_OTHERS = 0xFC /* Ctrl, Alt, Win */
+};
+
+static UINT32 pr_modifier_bit(DWORD scancode)
+{
+	switch (scancode)
+	{
+		case RDP_SCANCODE_LSHIFT:
+			return 0x01;
+		case RDP_SCANCODE_RSHIFT:
+			return 0x02;
+		case RDP_SCANCODE_LCONTROL:
+			return 0x04;
+		case RDP_SCANCODE_RCONTROL:
+			return 0x08;
+		case RDP_SCANCODE_LMENU:
+			return 0x10;
+		case RDP_SCANCODE_RMENU:
+			return 0x20;
+		case RDP_SCANCODE_LWIN:
+			return 0x40;
+		case RDP_SCANCODE_RWIN:
+			return 0x80;
+		default:
+			return 0;
+	}
+}
+
+/* Scan codes for ASCII on a US keyboard, used for shortcuts and when the
+ * server doesn't take Unicode key events. shift says Shift is needed. */
+static BOOL pr_us_scancode(UINT32 c, DWORD* code, BOOL* shift)
+{
+	static const char* rows[] = { "1234567890-=", "qwertyuiop[]", "asdfghjkl;'`", "\\",
+		                          "zxcvbnm,./" };
+	static const char* shifted[] = { "!@#$%^&*()_+", "QWERTYUIOP{}", "ASDFGHJKL:\"~", "|",
+		                             "ZXCVBNM<>?" };
+	static const DWORD starts[] = { 0x02, 0x10, 0x1E, 0x2B, 0x2C };
+	*shift = FALSE;
+	if (c == ' ')
+	{
+		*code = RDP_SCANCODE_SPACE;
+		return TRUE;
+	}
+	if (c == 0 || c > 0x7F)
+		return FALSE;
+	for (size_t r = 0; r < ARRAYSIZE(rows); r++)
+	{
+		const char* p = strchr(rows[r], (int)c);
+		const char* q = strchr(shifted[r], (int)c);
+		if (p || q)
+		{
+			*code = starts[r] + (DWORD)(p ? p - rows[r] : q - shifted[r]);
+			*shift = p == NULL;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+/* Types one UTF-16 unit; surrogate pairs go as two, as RDP expects. */
+static void pr_send_char(PrContext* pc, UINT32 c)
+{
+	rdpInput* input = pc->common.context.input;
+	const BOOL unicode =
+	    freerdp_settings_get_bool(pc->common.context.settings, FreeRDP_UnicodeInput);
+	DWORD code = 0;
+	BOOL shift = FALSE;
+	/* A shortcut such as Ctrl+C needs the key, not the character. */
+	if (((pc->held & HELD_OTHERS) || !unicode) && pr_us_scancode(c, &code, &shift))
+	{
+		shift = shift && !(pc->held & HELD_SHIFT);
+		if (shift)
+			(void)freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_LSHIFT);
+		(void)freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, code);
+		(void)freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, code);
+		if (shift)
+			(void)freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_LSHIFT);
+	}
+	else if (unicode)
+	{
+		(void)freerdp_input_send_unicode_keyboard_event(input, 0, (UINT16)c);
+		(void)freerdp_input_send_unicode_keyboard_event(input, KBD_FLAGS_RELEASE, (UINT16)c);
+	}
+}
+
+static void pr_send_input(PrContext* pc, const PrInput* in)
+{
+	rdpInput* input = pc->common.context.input;
+	switch (in->type)
+	{
+		case PR_INPUT_KEY:
+		{
+			/* XKB key codes are evdev's plus 8. */
+			const DWORD vk =
+			    GetVirtualKeyCodeFromKeycode(in->value + 8, WINPR_KEYCODE_TYPE_XKB);
+			const DWORD scancode = GetVirtualScanCodeFromVirtualKeyCode(vk, 4 /* enhanced */);
+			if (scancode == 0)
+				break;
+			const UINT32 bit = pr_modifier_bit(scancode);
+			pc->held = in->down ? pc->held | bit : pc->held & ~bit;
+			(void)freerdp_input_send_keyboard_event_ex(input, in->down, in->repeat, scancode);
+			break;
+		}
+		case PR_INPUT_CHAR:
+			pr_send_char(pc, in->value);
+			break;
+		case PR_INPUT_MOUSE:
+			(void)freerdp_input_send_mouse_event(input, (UINT16)in->value, in->x, in->y);
+			break;
+		case PR_INPUT_MOUSE_EXT:
+			(void)freerdp_input_send_extended_mouse_event(input, (UINT16)in->value, in->x, in->y);
+			break;
+		case PR_INPUT_LOCKS:
+			(void)freerdp_input_send_synchronize_event(input, in->value);
+			break;
+	}
+}
+
+/* Sends what's in the queue. Session loop's thread only. */
+static void pr_service_input(PrContext* pc)
+{
+	EnterCriticalSection(&pc->input_lock);
+	PrInput* input = pc->input;
+	const size_t len = pc->input_len;
+	pc->input = NULL;
+	pc->input_len = pc->input_size = 0;
+	LeaveCriticalSection(&pc->input_lock);
+	for (size_t i = 0; i < len; i++)
+		pr_send_input(pc, &input[i]);
+	free(input);
+}
+
+/* Call with input_lock held. */
+static void pr_queue_input(PrContext* pc, PrInput in)
+{
+	if (pc->input_len > 0 && in.type == PR_INPUT_MOUSE && in.value == PTR_FLAGS_MOVE)
+	{
+		/* Only the latest of several moves in a row matters. */
+		PrInput* last = &pc->input[pc->input_len - 1];
+		if (last->type == PR_INPUT_MOUSE && last->value == PTR_FLAGS_MOVE)
+		{
+			*last = in;
+			return;
+		}
+	}
+	if (pc->input_len == pc->input_size)
+	{
+		const size_t size = pc->input_size ? pc->input_size * 2 : 32;
+		PrInput* grown = realloc(pc->input, size * sizeof(PrInput));
+		if (!grown)
+			return;
+		pc->input = grown;
+		pc->input_size = size;
+	}
+	pc->input[pc->input_len++] = in;
+}
+
+static void pr_add_input(PrContext* pc, PrInput in)
+{
+	EnterCriticalSection(&pc->input_lock);
+	pr_queue_input(pc, in);
+	LeaveCriticalSection(&pc->input_lock);
+	(void)SetEvent(pc->wake);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Channels */
 
 static void pr_on_channel_connected(void* context, const ChannelConnectedEventArgs* e)
@@ -375,6 +575,11 @@ static void pr_client_free(freerdp* instance, rdpContext* context)
 	if (pc->resize_lock_ready)
 		DeleteCriticalSection(&pc->resize_lock);
 	pc->resize_lock_ready = FALSE;
+	if (pc->input_lock_ready)
+		DeleteCriticalSection(&pc->input_lock);
+	pc->input_lock_ready = FALSE;
+	free(pc->input);
+	pc->input = NULL;
 	if (pc->wake)
 		(void)CloseHandle(pc->wake);
 	pc->wake = NULL;
@@ -400,6 +605,8 @@ PrContext* pr_new(int argc, char** argv, const PrCallbacks* cb)
 	pc->wake = CreateEvent(NULL, TRUE, FALSE, NULL);
 	InitializeCriticalSection(&pc->resize_lock);
 	pc->resize_lock_ready = TRUE;
+	InitializeCriticalSection(&pc->input_lock);
+	pc->input_lock_ready = TRUE;
 
 	int status = freerdp_client_settings_parse_command_line(context->settings, argc, argv, FALSE);
 	if (status != 0 || !pc->wake)
@@ -453,6 +660,7 @@ uint32_t pr_run(PrContext* pc)
 			break;
 		if (WaitForSingleObject(pc->wake, 0) == WAIT_OBJECT_0)
 			(void)ResetEvent(pc->wake);
+		pr_service_input(pc);
 		if (atomic_load(&pc->stop) || !freerdp_check_event_handles(context))
 			break;
 	}
@@ -491,4 +699,36 @@ void pr_resize(PrContext* pc, uint32_t width, uint32_t height, uint32_t scale)
 	}
 	LeaveCriticalSection(&pc->resize_lock);
 	(void)SetEvent(pc->wake);
+}
+
+void pr_key(PrContext* pc, int down, int repeat, uint32_t evdev)
+{
+	pr_add_input(pc, (PrInput){ .type = PR_INPUT_KEY,
+	                            .down = down != 0,
+	                            .repeat = repeat != 0,
+	                            .value = evdev });
+}
+
+void pr_text(PrContext* pc, const uint16_t* utf16, size_t len)
+{
+	EnterCriticalSection(&pc->input_lock);
+	for (size_t i = 0; i < len; i++)
+		pr_queue_input(pc, (PrInput){ .type = PR_INPUT_CHAR, .value = utf16[i] });
+	LeaveCriticalSection(&pc->input_lock);
+	(void)SetEvent(pc->wake);
+}
+
+void pr_mouse(PrContext* pc, uint16_t flags, uint16_t x, uint16_t y)
+{
+	pr_add_input(pc, (PrInput){ .type = PR_INPUT_MOUSE, .value = flags, .x = x, .y = y });
+}
+
+void pr_mouse_ext(PrContext* pc, uint16_t flags, uint16_t x, uint16_t y)
+{
+	pr_add_input(pc, (PrInput){ .type = PR_INPUT_MOUSE_EXT, .value = flags, .x = x, .y = y });
+}
+
+void pr_locks(PrContext* pc, uint32_t flags)
+{
+	pr_add_input(pc, (PrInput){ .type = PR_INPUT_LOCKS, .value = flags });
 }

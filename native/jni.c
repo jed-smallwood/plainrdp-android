@@ -267,6 +267,41 @@ static void native_resize(JNIEnv* env, jclass cls, jlong handle, jint width, jin
 	          (uint32_t)scale);
 }
 
+static void native_key(JNIEnv* env, jclass cls, jlong handle, jboolean down, jboolean repeat,
+                       jint evdev)
+{
+	(void)env;
+	(void)cls;
+	pr_key(((Session*)(intptr_t)handle)->pc, down, repeat, (uint32_t)evdev);
+}
+
+static void native_text(JNIEnv* env, jclass cls, jlong handle, jcharArray text)
+{
+	(void)cls;
+	const jsize len = (*env)->GetArrayLength(env, text);
+	jchar* chars = (*env)->GetCharArrayElements(env, text, NULL);
+	if (!chars)
+		return;
+	pr_text(((Session*)(intptr_t)handle)->pc, chars, (size_t)len);
+	(*env)->ReleaseCharArrayElements(env, text, chars, JNI_ABORT);
+}
+
+static void native_mouse(JNIEnv* env, jclass cls, jlong handle, jboolean ext, jint flags, jint x,
+                         jint y)
+{
+	(void)env;
+	(void)cls;
+	PrContext* pc = ((Session*)(intptr_t)handle)->pc;
+	(ext ? pr_mouse_ext : pr_mouse)(pc, (uint16_t)flags, (uint16_t)x, (uint16_t)y);
+}
+
+static void native_locks(JNIEnv* env, jclass cls, jlong handle, jint flags)
+{
+	(void)env;
+	(void)cls;
+	pr_locks(((Session*)(intptr_t)handle)->pc, (uint32_t)flags);
+}
+
 static void native_free(JNIEnv* env, jclass cls, jlong handle)
 {
 	(void)cls;
@@ -319,6 +354,10 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved)
 		{ "run", "(J)[[B", (void*)native_run },
 		{ "stop", "(J)V", (void*)native_stop },
 		{ "resize", "(JIII)V", (void*)native_resize },
+		{ "key", "(JZZI)V", (void*)native_key },
+		{ "text", "(J[C)V", (void*)native_text },
+		{ "mouse", "(JZIII)V", (void*)native_mouse },
+		{ "locks", "(JI)V", (void*)native_locks },
 		{ "free", "(J)V", (void*)native_free },
 	};
 	if ((*env)->RegisterNatives(env, native, methods, sizeof(methods) / sizeof(methods[0])) !=

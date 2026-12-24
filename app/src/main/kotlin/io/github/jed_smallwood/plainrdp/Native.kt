@@ -22,6 +22,14 @@ object Native {
     @JvmStatic external fun stop(session: Long)
     @JvmStatic external fun resize(session: Long, width: Int, height: Int, scale: Int)
 
+    /** [evdev] is a Linux key code, as in KeyEvent.getScanCode(). */
+    @JvmStatic external fun key(session: Long, down: Boolean, repeat: Boolean, evdev: Int)
+    @JvmStatic external fun text(session: Long, text: CharArray)
+
+    /** [ext] is for the extra buttons, which have flags of their own. */
+    @JvmStatic external fun mouse(session: Long, ext: Boolean, flags: Int, x: Int, y: Int)
+    @JvmStatic external fun locks(session: Long, flags: Int)
+
     /** Only once [run] has returned. */
     @JvmStatic external fun free(session: Long)
 }

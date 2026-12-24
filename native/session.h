@@ -41,3 +41,14 @@ const char* pr_error_info_name(uint32_t code);
 void pr_stop(PrContext* pc);
 /* Asks the server to resize the desktop. scale is in percent. */
 void pr_resize(PrContext* pc, uint32_t width, uint32_t height, uint32_t scale);
+
+/* Input is queued, and sent in order. */
+/* evdev is a Linux key code (KEY_* in linux/input-event-codes.h). */
+void pr_key(PrContext* pc, int down, int repeat, uint32_t evdev);
+/* Types text, or presses its keys while Ctrl, Alt or Win is held. */
+void pr_text(PrContext* pc, const uint16_t* utf16, size_t len);
+/* flags are RDP's PTR_FLAGS_* and PTR_XFLAGS_*. */
+void pr_mouse(PrContext* pc, uint16_t flags, uint16_t x, uint16_t y);
+void pr_mouse_ext(PrContext* pc, uint16_t flags, uint16_t x, uint16_t y);
+/* Which locks are on: RDP's KBD_SYNC_*. */
+void pr_locks(PrContext* pc, uint32_t flags);
