@@ -25,7 +25,7 @@ class SignIn(val username: String, val password: String, val domain: String)
 
 /**
  * One RDP session on its own thread. [Listener] is called on the main thread,
- * except [Listener.onFrame].
+ * except where it says otherwise.
  */
 class Session(
     private val host: String,
@@ -42,6 +42,18 @@ class Session(
         fun onConnected()
         fun onCertificate(certificate: Certificate)
         fun onSignIn(username: String, domain: String)
+
+        /** Text was copied on the computer. */
+        fun onCopied(text: String)
+
+        /** A picture was. See [NativeEvents.onCopiedPicture]. Called on the session's threads. */
+        fun onCopiedPicture(picture: ByteArray, dib: Boolean)
+
+        /** The computer pastes the text it was offered. Called on the session's threads. */
+        fun onPaste(): String?
+
+        /** The computer pastes the picture it was offered. Called on the session's threads. */
+        fun onPastePicture(dib: Boolean): ByteArray?
 
         /** FreeRDP's error name and the server's reason; either may be empty. */
         fun onEnded(error: String, info: String)
@@ -85,6 +97,11 @@ class Session(
         synchronized(lock) { if (handle != 0L) Native.resize(handle, width, height, scale) }
     }
 
+    /** The tablet's clipboard changed: what it holds. */
+    fun offerClip(hasText: Boolean, hasPicture: Boolean) {
+        synchronized(lock) { if (handle != 0L) Native.offerClip(handle, hasText, hasPicture) }
+    }
+
     override fun key(down: Boolean, repeat: Boolean, evdev: Int) {
         synchronized(lock) { if (handle != 0L) Native.key(handle, down, repeat, evdev) }
     }
@@ -92,6 +109,10 @@ class Session(
     override fun text(text: String) {
         synchronized(lock) { if (handle != 0L) Native.text(handle, text.toCharArray()) }
     }
+
+    /** Whether the computer can be sent every character of [text]. Only once connected. */
+    fun canType(text: String): Boolean =
+        synchronized(lock) { handle != 0L && Native.canType(handle, text.toCharArray()) }
 
     override fun mouse(ext: Boolean, flags: Int, x: Int, y: Int) {
         synchronized(lock) { if (handle != 0L) Native.mouse(handle, ext, flags, x, y) }
@@ -124,6 +145,18 @@ class Session(
         override fun onConnected() {
             main.post { listener.onConnected() }
         }
+
+        override fun onCopied(text: CharArray) {
+            val lines = toAndroidLines(text.concatToString())
+            main.post { listener.onCopied(lines) }
+        }
+
+        override fun onCopiedPicture(picture: ByteArray, dib: Boolean) =
+            listener.onCopiedPicture(picture, dib)
+
+        override fun onPaste() = listener.onPaste()?.let(::toWindowsLines)
+
+        override fun onPastePicture(dib: Boolean) = listener.onPastePicture(dib)
 
         override fun onCertificate(
             host: ByteArray, port: Int, commonName: ByteArray, issuer: ByteArray,
@@ -173,6 +206,6 @@ fun arguments(host: String, width: Int, height: Int, scale: Int): Array<ByteArra
     "/network:auto",
     // GNOME Remote Desktop refuses clients that don't offer the graphics pipeline.
     "/gfx",
-    "-clipboard",
+    "+clipboard",
     "/audio-mode:none",
 ).map { it.encodeToByteArray() }.toTypedArray()

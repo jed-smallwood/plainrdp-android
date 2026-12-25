@@ -22,7 +22,7 @@ friendly app around it. There's a
 
 > [!NOTE]
 > This is early work. It isn't on Google Play yet, so for now you
-> [build it yourself](#build). Sound and copy and paste are still missing.
+> [build it yourself](#build). There's no sound yet.
 
 ## What it does
 
@@ -32,6 +32,11 @@ friendly app around it. There's a
 - **Works with a real keyboard, too.** And with mice and trackpads.
 - **The keys tablets leave out.** Esc, Ctrl, Alt, Win, the arrows and F1 to F12
   sit in a row above the on-screen keyboard.
+- **Copy and paste works.** Copy text or a picture on one side, and paste it on
+  the other.
+- **Types the second login for you.** If the remote desktop has a login screen of
+  its own, such as GNOME's, Desktop Login types a saved login into it. Set it up
+  in the connection's settings.
 - **Every computer has a colour.** It follows a connection from the sidebar to
   the Overview.
 - **Just type a name.** Quick Connect takes a name or address. No form to fill
@@ -42,7 +47,7 @@ friendly app around it. There's a
   Reconnect right there.
 
 <p align="center">
-  <img src="docs/screenshots/session.png" width="445" alt="A remote desktop full screen, with buttons for the Overview and the keyboard at the right edge">
+  <img src="docs/screenshots/session.png" width="445" alt="A remote desktop full screen, with a menu open at the right edge: Overview, Keyboard and Desktop Login">
   <img src="docs/screenshots/keyboard.png" width="445" alt="The same desktop moved up above the on-screen keyboard and a row of extra keys">
 </p>
 
@@ -55,11 +60,12 @@ friendly app around it. There's a
 | Drag, select text | Touch and hold, then drag |
 | Right-click | Touch and hold, then let go, or tap with two fingers |
 | Zoom | Pinch; then slide to move around |
-| Type | Tap the keyboard button |
+| Type | Open the menu at the edge and tap Keyboard |
 | Press Ctrl+C and the like | Tap Ctrl, then C. Touch and hold Ctrl to keep it down |
-| Go to the Overview | Tap the Overview button, or go back. The session stays open; close it there |
+| Go to the Overview | Open the menu and tap Overview, or go back. The session stays open; close it there |
+| Sign in to a login screen on the remote desktop | Open the menu and tap Desktop Login |
 
-The two buttons slide along the edge, to get out of the way.
+The menu button slides along the edge, to get out of the way.
 
 ## Build
 

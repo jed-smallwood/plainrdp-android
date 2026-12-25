@@ -3,7 +3,7 @@ package io.github.jed_smallwood.plainrdp
 import android.graphics.Bitmap
 import androidx.annotation.Keep
 
-/** The C side, in native/jni.c. Text is UTF-8 bytes. */
+/** The C side, in native/jni.c. Text is UTF-8 bytes, but for the clipboard's. */
 @Keep
 object Native {
     init {
@@ -26,9 +26,15 @@ object Native {
     @JvmStatic external fun key(session: Long, down: Boolean, repeat: Boolean, evdev: Int)
     @JvmStatic external fun text(session: Long, text: CharArray)
 
+    /** Whether [text] would type all of it. Only once connected. */
+    @JvmStatic external fun canType(session: Long, text: CharArray): Boolean
+
     /** [ext] is for the extra buttons, which have flags of their own. */
     @JvmStatic external fun mouse(session: Long, ext: Boolean, flags: Int, x: Int, y: Int)
     @JvmStatic external fun locks(session: Long, flags: Int)
+
+    /** The tablet's clipboard changed: what it holds. */
+    @JvmStatic external fun offerClip(session: Long, hasText: Boolean, hasPicture: Boolean)
 
     /** Only once [run] has returned. */
     @JvmStatic external fun free(session: Long)
@@ -50,4 +56,16 @@ interface NativeEvents {
 
     /** Returns user name, password and domain, or null to cancel. */
     fun onSignIn(username: ByteArray, domain: ByteArray): Array<ByteArray>?
+
+    /** Text was copied on the computer. */
+    fun onCopied(text: CharArray)
+
+    /** A picture was: a Windows bitmap without its file header if [dib], or else a PNG. */
+    fun onCopiedPicture(picture: ByteArray, dib: Boolean)
+
+    /** The computer pastes the text it was offered. */
+    fun onPaste(): String?
+
+    /** The computer pastes the picture it was offered, in one of the same two kinds. */
+    fun onPastePicture(dib: Boolean): ByteArray?
 }

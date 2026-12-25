@@ -178,7 +178,8 @@ private fun Sessions(model: AppModel, screen: () -> AppModel.Screen, modifier: M
             connection,
             saved = false,
             hasPassword = false,
-            onSave = { it, password -> model.save(it, password); saving = null },
+            hasDesktopPassword = false,
+            onSave = { it, password, desktop -> model.save(it, password, desktop); saving = null },
             onDismiss = { saving = null },
         )
     }

@@ -19,13 +19,32 @@ data class Connection(
     val username: String = "",
     /** Null picks one from the id. */
     val chosenColor: AvatarColor? = null,
+    val desktopLogin: DesktopLogin? = null,
     val id: String = UUID.randomUUID().toString(),
 ) {
     val title get() = name.ifEmpty { host }
     val color get() = chosenColor ?: automaticColor(id)
 
     /** Without the spaces that on-screen keyboards add. */
-    fun trimmed() = copy(host = host.trim(), name = name.trim(), username = username.trim())
+    fun trimmed() = copy(
+        host = host.trim(),
+        name = name.trim(),
+        username = username.trim(),
+        desktopLogin = desktopLogin?.run { copy(username = username.trim()) },
+    )
+}
+
+/**
+ * What to type into a login screen inside the remote desktop, such as
+ * GNOME's. It isn't part of signing in to the computer. The password is in
+ * the [PasswordStore].
+ */
+data class DesktopLogin(
+    /** Empty types only the password, for login screens that list users. */
+    val username: String = "",
+) {
+    /** Login screens want a plain name, not DOMAIN\user. */
+    val typedName get() = username.substringAfterLast('\\').trim()
 }
 
 /** The same colours as in the Linux app. */
@@ -98,6 +117,9 @@ class ConnectionStore(private val file: File) {
                     .put("name", c.name)
                     .put("username", c.username)
                 c.chosenColor?.let { item.put("color", it.name) }
+                c.desktopLogin?.let {
+                    item.put("desktopLogin", JSONObject().put("username", it.username))
+                }
                 list.put(item)
             }
             return JSONObject().put("version", 1).put("connections", list).toString(2)
@@ -113,6 +135,8 @@ class ConnectionStore(private val file: File) {
                     name = item.optString("name"),
                     username = item.optString("username"),
                     chosenColor = AvatarColor.entries.find { it.name == item.optString("color") },
+                    desktopLogin = item.optJSONObject("desktopLogin")
+                        ?.let { DesktopLogin(it.optString("username")) },
                     id = item.getString("id"),
                 )
             }

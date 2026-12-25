@@ -25,7 +25,14 @@ class MainActivity : ComponentActivity() {
             PlainRdpTheme {
                 val showing = model.showing
                 if (showing != null) {
-                    key(showing) { SessionScreen(showing, scale, onBack = model::showOverview) }
+                    key(showing) {
+                        SessionScreen(
+                            showing,
+                            scale,
+                            onBack = model::showOverview,
+                            onDesktopLogin = { model.typeDesktopLogin(showing) },
+                        )
+                    }
                 } else {
                     Overview(model, ::screen)
                 }

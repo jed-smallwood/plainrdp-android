@@ -32,6 +32,9 @@ class DesktopView(context: Context) : View(context) {
     /** Called with the view's size, first and whenever it changes. */
     var onResize: ((width: Int, height: Int) -> Unit)? = null
 
+    /** Called when the user touches or clicks the desktop. */
+    var onTouch: (() -> Unit)? = null
+
     private val viewport = Viewport()
     private val touch = TouchInput(this, viewport) { input }
     private val mouse = MouseInput(viewport, touch) { input }
@@ -91,6 +94,7 @@ class DesktopView(context: Context) : View(context) {
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         touchedY = viewport.desktopY(event.y)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouch?.invoke()
         if (event.isFromSource(InputDevice.SOURCE_MOUSE)) mouse.onMotion(event)
         else touch.onTouch(event)
         return true

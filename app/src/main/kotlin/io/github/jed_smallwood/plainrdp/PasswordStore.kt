@@ -16,7 +16,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * The saved passwords, by connection id. The file holds them encrypted with
+ * The saved passwords, by connection id, or [desktopLoginId]. The file holds them encrypted with
  * a key that never leaves Android Keystore, so a copy of it is of no use
  * elsewhere. Not for the main thread: Keystore can be slow.
  */
@@ -88,6 +88,9 @@ class PasswordStore(private val file: File) {
     }
 
     companion object {
+        /** The id for the password of a connection's [DesktopLogin]. */
+        fun desktopLoginId(id: String) = "$id/desktop"
+
         private const val KEYSTORE = "AndroidKeyStore"
         private const val KEY_NAME = "passwords"
         private const val CIPHER = "AES/GCM/NoPadding"

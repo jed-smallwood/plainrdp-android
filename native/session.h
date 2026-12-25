@@ -5,6 +5,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* What's on a clipboard. */
+typedef enum
+{
+	PR_CLIP_TEXT, /* UTF-16 without a terminator; may be unaligned */
+	PR_CLIP_PNG,
+	PR_CLIP_DIB /* a Windows bitmap without its file header */
+} PrClip;
+
 typedef struct
 {
 	void* user;
@@ -20,6 +28,11 @@ typedef struct
 	                    size_t user_len, char* pass_out, size_t pass_len, char* domain_out,
 	                    size_t domain_len);
 	void (*connected)(void* user);
+	/* Something was copied on the computer. Any thread. */
+	void (*copied)(void* user, PrClip kind, const void* data, size_t size);
+	/* The computer pastes what pr_offer_clip offered. Returns its bytes to
+	 * free(), or NULL. Any thread. */
+	void* (*paste)(void* user, PrClip kind, size_t* size);
 } PrCallbacks;
 
 typedef struct PrContext PrContext;
@@ -42,11 +55,16 @@ void pr_stop(PrContext* pc);
 /* Asks the server to resize the desktop. scale is in percent. */
 void pr_resize(PrContext* pc, uint32_t width, uint32_t height, uint32_t scale);
 
+/* The app's clipboard changed: what it holds now. */
+void pr_offer_clip(PrContext* pc, int has_text, int has_picture);
+
 /* Input is queued, and sent in order. */
 /* evdev is a Linux key code (KEY_* in linux/input-event-codes.h). */
 void pr_key(PrContext* pc, int down, int repeat, uint32_t evdev);
 /* Types text, or presses its keys while Ctrl, Alt or Win is held. */
 void pr_text(PrContext* pc, const uint16_t* utf16, size_t len);
+/* Whether pr_text can type all of it. Only once connected. */
+int pr_can_type(PrContext* pc, const uint16_t* utf16, size_t len);
 /* flags are RDP's PTR_FLAGS_* and PTR_XFLAGS_*. */
 void pr_mouse(PrContext* pc, uint16_t flags, uint16_t x, uint16_t y);
 void pr_mouse_ext(PrContext* pc, uint16_t flags, uint16_t x, uint16_t y);

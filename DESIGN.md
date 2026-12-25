@@ -36,6 +36,7 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 | What the app shows | `AppModel.kt`, which outlives the activity, and `OpenSession.kt` |
 | The Overview | `Overview.kt`, `Sidebar.kt`, `Avatar.kt`, `BackgroundFile.kt` |
 | A session's screen | `SessionScreen.kt`, `DesktopView.kt` |
+| Copy and paste | `SessionClipboard.kt`, `ClipboardPicture.kt` |
 | Dialogs | `Questions.kt`, `ConnectionDialogs.kt` |
 | What the user does, as RDP input | `RemoteInput.kt`, `Keys.kt` |
 | Fingers; mouse and trackpad | `TouchInput.kt`, `MouseInput.kt` |
@@ -64,15 +65,29 @@ How it fits together:
   tablet's hardware decoder (MediaCodec) is the way to add it.
 - Several sessions run at once, each on its own thread. Back goes to the
   Overview, which redraws their pictures four times a second.
+- Copy and paste is for text and pictures, and only with the session in front,
+  as Android allows. The computer is told what there is, but gets it only when
+  it pastes, so passwords copied for other apps stay on the tablet. What's
+  copied on the computer is fetched at once, since Android can't ask for it
+  later. If a copy has both text and a picture, only its text is.
+  Files are left out: the Linux app uses FUSE for them, which apps can't.
+- A picture from the computer becomes a PNG in the app's cache, which a
+  `FileProvider` gives to the app it's pasted into. It's deleted at the next
+  copy.
 - Passwords are saved only if the user asks, and only once they have worked or
   were typed into the connection's settings. They're encrypted with a key held
   in Android Keystore, in a file apart from the connections. A saved password
   that is refused isn't tried again; the user is asked instead.
+- A desktop login is typed into a login screen inside the remote desktop, such
+  as GNOME's: the name, Enter, a pause for the next screen, the password, Enter.
+  If the computer can't be sent some character, nothing is typed. Its password
+  is saved like the others.
+- The menu in a session isn't a popup, and nothing in it takes the focus. A
+  popup is a window of its own: opening it would let go of held keys and stop
+  the clipboard.
 
 Still to carry over from the Linux app:
 
-- Clipboard. File copy and paste uses FUSE, which apps can't use, so leave it
-  out. Pictures need `pr_dib_to_png` and `pr_png_to_dib`, which are in Rust.
 - Pointer shapes, for trackpads and mice.
 
 On Linux each session is its own process, so a crash ends only that session.

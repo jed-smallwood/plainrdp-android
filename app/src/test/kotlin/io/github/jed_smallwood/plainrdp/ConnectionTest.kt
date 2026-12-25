@@ -10,6 +10,8 @@ class ConnectionTest {
         val connections = listOf(
             Connection("192.168.1.2:3390", "Büro \"2\"", "DOMAIN\\jo", AvatarColor.Teal),
             Connection("web"),
+            Connection("desk", desktopLogin = DesktopLogin()),
+            Connection("desk", desktopLogin = DesktopLogin("jo")),
         )
         assertEquals(connections, ConnectionStore.decode(ConnectionStore.encode(connections)))
     }
@@ -17,6 +19,12 @@ class ConnectionTest {
     @Test fun fillsInWhatIsMissing() {
         val text = """{"version":1,"connections":[{"id":"a","host":"web","color":"Plaid"}]}"""
         assertEquals(listOf(Connection("web", id = "a")), ConnectionStore.decode(text))
+    }
+
+    @Test fun desktopLoginsTypeAPlainName() {
+        assertEquals("jo", DesktopLogin("DOMAIN\\jo").typedName)
+        assertEquals("jo", DesktopLogin(" jo ").typedName)
+        assertEquals("", DesktopLogin("").typedName)
     }
 
     @Test fun refusesOtherFiles() {

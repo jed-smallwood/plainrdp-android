@@ -25,7 +25,8 @@ typedef struct
 static JavaVM* g_vm;
 static pthread_key_t g_attached;
 static jclass g_bytes;
-static jmethodID g_on_surface, g_on_frame, g_on_connected, g_on_certificate, g_on_sign_in;
+static jmethodID g_on_surface, g_on_frame, g_on_connected, g_on_certificate, g_on_sign_in,
+    g_on_copied, g_on_copied_picture, g_on_paste, g_on_paste_picture;
 
 static void detach(void* attached)
 {
@@ -181,6 +182,59 @@ static int on_authenticate(void* user, const char* username, const char* domain,
 	return ok;
 }
 
+static void on_copied(void* user, PrClip kind, const void* data, size_t size)
+{
+	Session* s = user;
+	JNIEnv* env = get_env();
+	if (!env || size > INT32_MAX)
+		return;
+	if (kind == PR_CLIP_TEXT)
+	{
+		jcharArray text = (*env)->NewCharArray(env, (jsize)(size / 2));
+		if (!threw(env) && text)
+		{
+			(*env)->SetCharArrayRegion(env, text, 0, (jsize)(size / 2), data);
+			(*env)->CallVoidMethod(env, s->events, g_on_copied, text);
+			(void)threw(env);
+		}
+		(*env)->DeleteLocalRef(env, text);
+		return;
+	}
+	jbyteArray picture = (*env)->NewByteArray(env, (jsize)size);
+	if (!threw(env) && picture)
+	{
+		(*env)->SetByteArrayRegion(env, picture, 0, (jsize)size, data);
+		(*env)->CallVoidMethod(env, s->events, g_on_copied_picture, picture,
+		                       (jboolean)(kind == PR_CLIP_DIB));
+		(void)threw(env);
+	}
+	(*env)->DeleteLocalRef(env, picture);
+}
+
+static void* on_paste(void* user, PrClip kind, size_t* size)
+{
+	Session* s = user;
+	JNIEnv* env = get_env();
+	if (!env)
+		return NULL;
+	jobject pasted = kind == PR_CLIP_TEXT
+	                     ? (*env)->CallObjectMethod(env, s->events, g_on_paste)
+	                     : (*env)->CallObjectMethod(env, s->events, g_on_paste_picture,
+	                                                (jboolean)(kind == PR_CLIP_DIB));
+	if (threw(env) || !pasted)
+		return NULL;
+	const jsize n = kind == PR_CLIP_TEXT ? (*env)->GetStringLength(env, pasted)
+	                                     : (*env)->GetArrayLength(env, pasted);
+	*size = (size_t)n * (kind == PR_CLIP_TEXT ? sizeof(jchar) : 1);
+	void* out = malloc(*size + 1);
+	if (out && kind == PR_CLIP_TEXT)
+		(*env)->GetStringRegion(env, pasted, 0, n, out);
+	else if (out)
+		(*env)->GetByteArrayRegion(env, pasted, 0, n, out);
+	(*env)->DeleteLocalRef(env, pasted);
+	return out;
+}
+
 static void native_set_home(JNIEnv* env, jclass cls, jbyteArray dir)
 {
 	(void)cls;
@@ -215,7 +269,9 @@ static jlong native_create(JNIEnv* env, jclass cls, jobjectArray args, jobject e
 			                     .frame = on_frame,
 			                     .verify_cert = on_verify_cert,
 			                     .authenticate = on_authenticate,
-			                     .connected = on_connected };
+			                     .connected = on_connected,
+			                     .copied = on_copied,
+			                     .paste = on_paste };
 		s->pc = pr_new((int)n + 1, argv, &cb);
 		if (!s->pc)
 		{
@@ -286,6 +342,18 @@ static void native_text(JNIEnv* env, jclass cls, jlong handle, jcharArray text)
 	(*env)->ReleaseCharArrayElements(env, text, chars, JNI_ABORT);
 }
 
+static jboolean native_can_type(JNIEnv* env, jclass cls, jlong handle, jcharArray text)
+{
+	(void)cls;
+	const jsize len = (*env)->GetArrayLength(env, text);
+	jchar* chars = (*env)->GetCharArrayElements(env, text, NULL);
+	if (!chars)
+		return JNI_FALSE;
+	const int can = pr_can_type(((Session*)(intptr_t)handle)->pc, chars, (size_t)len);
+	(*env)->ReleaseCharArrayElements(env, text, chars, JNI_ABORT);
+	return can ? JNI_TRUE : JNI_FALSE;
+}
+
 static void native_mouse(JNIEnv* env, jclass cls, jlong handle, jboolean ext, jint flags, jint x,
                          jint y)
 {
@@ -293,6 +361,14 @@ static void native_mouse(JNIEnv* env, jclass cls, jlong handle, jboolean ext, ji
 	(void)cls;
 	PrContext* pc = ((Session*)(intptr_t)handle)->pc;
 	(ext ? pr_mouse_ext : pr_mouse)(pc, (uint16_t)flags, (uint16_t)x, (uint16_t)y);
+}
+
+static void native_offer_clip(JNIEnv* env, jclass cls, jlong handle, jboolean has_text,
+                              jboolean has_picture)
+{
+	(void)env;
+	(void)cls;
+	pr_offer_clip(((Session*)(intptr_t)handle)->pc, has_text, has_picture);
 }
 
 static void native_locks(JNIEnv* env, jclass cls, jlong handle, jint flags)
@@ -345,7 +421,15 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved)
 	                                  : NULL;
 	g_on_sign_in =
 	    g_on_certificate ? (*env)->GetMethodID(env, events, "onSignIn", "([B[B)[[B") : NULL;
-	if (!g_on_sign_in)
+	g_on_copied = g_on_sign_in ? (*env)->GetMethodID(env, events, "onCopied", "([C)V") : NULL;
+	g_on_copied_picture =
+	    g_on_copied ? (*env)->GetMethodID(env, events, "onCopiedPicture", "([BZ)V") : NULL;
+	g_on_paste = g_on_copied_picture
+	                 ? (*env)->GetMethodID(env, events, "onPaste", "()Ljava/lang/String;")
+	                 : NULL;
+	g_on_paste_picture =
+	    g_on_paste ? (*env)->GetMethodID(env, events, "onPastePicture", "(Z)[B") : NULL;
+	if (!g_on_paste_picture)
 		return JNI_ERR;
 
 	const JNINativeMethod methods[] = {
@@ -356,7 +440,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved)
 		{ "resize", "(JIII)V", (void*)native_resize },
 		{ "key", "(JZZI)V", (void*)native_key },
 		{ "text", "(J[C)V", (void*)native_text },
+		{ "canType", "(J[C)Z", (void*)native_can_type },
 		{ "mouse", "(JZIII)V", (void*)native_mouse },
+		{ "offerClip", "(JZZ)V", (void*)native_offer_clip },
 		{ "locks", "(JI)V", (void*)native_locks },
 		{ "free", "(J)V", (void*)native_free },
 	};

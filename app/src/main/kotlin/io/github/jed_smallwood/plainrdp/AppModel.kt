@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.github.jed_smallwood.plainrdp.PasswordStore.Companion.desktopLoginId
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
@@ -36,7 +37,7 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
     var showing by mutableStateOf<OpenSession?>(null)
         private set
 
-    /** The ids of the connections that have a saved password. */
+    /** The [PasswordStore] ids that have a saved password. */
     var withPassword by mutableStateOf(emptySet<String>())
         private set
 
@@ -62,7 +63,8 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
         val open = sessions.find { it.connection.id == connection.id }
         when (open?.phase) {
             null -> {
-                val session = OpenSession(connection, this)
+                val clipboard = SessionClipboard(getApplication()) { toast(R.string.copy_too_large) }
+                val session = OpenSession(connection, this, clipboard)
                 sessions += session
                 session.start(screen.width, screen.height, screen.scale)
             }
@@ -94,22 +96,27 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
     fun isSaved(connection: Connection) = connections.any { it.id == connection.id }
 
     /**
-     * Adds the connection, or changes the one with its id. Null leaves its
+     * Adds the connection, or changes the one with its id. Null leaves a
      * password as it is, and an empty one forgets it.
      */
-    fun save(connection: Connection, password: String? = null) {
+    fun save(connection: Connection, password: String? = null, desktopPassword: String? = null) {
         store(connections.filter { it.id != connection.id } + connection)
         sessions.find { it.connection.id == connection.id }?.connection = connection
         if (password != null) setPassword(connection, password)
+        if (desktopPassword != null) storePassword(desktopLoginId(connection.id), desktopPassword)
     }
 
     private fun setPassword(connection: Connection, password: String) {
         sessions.find { it.connection.id == connection.id }?.passwordChanged()
+        storePassword(connection.id, password)
+    }
+
+    private fun storePassword(id: String, password: String) {
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) {
                 try {
-                    if (password.isEmpty()) passwords.remove(connection.id)
-                    else passwords.set(connection.id, password)
+                    if (password.isEmpty()) passwords.remove(id)
+                    else passwords.set(id, password)
                     true
                 } catch (_: IOException) {
                     false
@@ -128,10 +135,24 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
         }
     }
 
+    /** Types the connection's [DesktopLogin] into the session. */
+    fun typeDesktopLogin(session: OpenSession) {
+        val connection = session.connection
+        val login = connection.desktopLogin ?: return toast(R.string.no_desktop_login)
+        viewModelScope.launch {
+            val password = withContext(Dispatchers.IO) { passwords.get(desktopLoginId(connection.id)) }
+            when {
+                password == null -> toast(R.string.no_desktop_password)
+                !session.typeLogin(login.typedName, password) -> toast(R.string.desktop_login_refused)
+            }
+        }
+    }
+
     /** Its session, if one is open, carries on. */
     fun remove(connection: Connection) {
         store(connections.filter { it.id != connection.id })
         setPassword(connection, "")
+        storePassword(desktopLoginId(connection.id), "")
     }
 
     private fun store(changed: List<Connection>) {

@@ -4,9 +4,14 @@ import android.graphics.Bitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 
 /** A session in the Overview, from connecting until it's closed. Main thread only. */
-class OpenSession(connection: Connection, private val owner: Owner) {
+class OpenSession(
+    connection: Connection,
+    private val owner: Owner,
+    val clipboard: SessionClipboard,
+) {
     enum class Phase { Connecting, Connected, Ended }
 
     sealed interface Question {
@@ -57,6 +62,7 @@ class OpenSession(connection: Connection, private val owner: Owner) {
     @Volatile var changed = false
 
     private var session: Session? = null
+    private var typingLogin = false
 
     fun start(width: Int, height: Int, scale: Int) {
         phase = Phase.Connecting
@@ -81,6 +87,36 @@ class OpenSession(connection: Connection, private val owner: Owner) {
 
     fun resize(width: Int, height: Int, scale: Int) {
         session?.resize(width, height, scale)
+    }
+
+    /**
+     * Types a login into a login screen inside the desktop. An empty
+     * [username] types only the password. Returns false, with nothing typed,
+     * if the computer can't be sent some of the characters: part of a
+     * password would only cost a failed login.
+     */
+    suspend fun typeLogin(username: String, password: String): Boolean {
+        val session = session ?: return true
+        val input = input ?: return true
+        // Twice at once would mix the two up.
+        if (phase != Phase.Connected || typingLogin) return true
+        if (!session.canType(username + password)) return false
+        typingLogin = true
+        try {
+            input.releaseAll()
+            if (username.isNotEmpty()) {
+                input.type(username + "\n")
+                // GNOME asks for the password on a second screen.
+                delay(PASSWORD_SCREEN_MS)
+                // It may have ended meanwhile, or even been started again.
+                if (this.session !== session) return true
+                input.releaseAll()
+            }
+            input.type(password + "\n")
+        } finally {
+            typingLogin = false
+        }
+        return true
     }
 
     fun answerCertificate(answer: CertificateAnswer) {
@@ -108,6 +144,7 @@ class OpenSession(connection: Connection, private val owner: Owner) {
         override fun onConnected() {
             phase = Phase.Connected
             savedPasswordFailed = false
+            clipboard.attach(session)
             owner.onConnected(this@OpenSession)
         }
 
@@ -134,11 +171,21 @@ class OpenSession(connection: Connection, private val owner: Owner) {
             }
         }
 
+        override fun onCopied(text: String) = clipboard.write(text)
+
+        override fun onCopiedPicture(picture: ByteArray, dib: Boolean) =
+            clipboard.writePicture(picture, dib)
+
+        override fun onPaste() = clipboard.read()
+
+        override fun onPastePicture(dib: Boolean) = clipboard.readPicture(dib)
+
         override fun onEnded(error: String, info: String) {
             ending = classify(error, info, connected = phase == Phase.Connected)
             // Only the account's own errors: a computer that's off says nothing about it.
             if (usedSavedPassword && ending?.title == R.string.sign_in_failed) savedPasswordFailed = true
             passwordToSave = null
+            clipboard.attach(null)
             session = null
             input = null
             question = null
@@ -146,5 +193,9 @@ class OpenSession(connection: Connection, private val owner: Owner) {
             phase = Phase.Ended
             owner.onEnded(this@OpenSession)
         }
+    }
+
+    private companion object {
+        const val PASSWORD_SCREEN_MS = 1500L
     }
 }

@@ -125,7 +125,8 @@ fun Sidebar(
             connection,
             saved = model.isSaved(connection),
             hasPassword = connection.id in model.withPassword,
-            onSave = { it, password -> model.save(it, password); editing = null },
+            hasDesktopPassword = PasswordStore.desktopLoginId(connection.id) in model.withPassword,
+            onSave = { it, password, desktop -> model.save(it, password, desktop); editing = null },
             onDismiss = { editing = null },
         )
     }

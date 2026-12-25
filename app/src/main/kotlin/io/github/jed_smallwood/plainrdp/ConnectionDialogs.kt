@@ -1,16 +1,21 @@
 package io.github.jed_smallwood.plainrdp
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
@@ -20,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,35 +57,45 @@ fun ConnectionEditor(
     connection: Connection,
     saved: Boolean,
     hasPassword: Boolean,
-    /** The password is null if it's to stay as it is, and empty to forget it. */
-    onSave: (Connection, password: String?) -> Unit,
+    hasDesktopPassword: Boolean,
+    /** A password is null if it's to stay as it is, and empty to forget it. */
+    onSave: (Connection, password: String?, desktopPassword: String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var edited by remember { mutableStateOf(connection) }
     val first = remember { FocusRequester() }
     // Not saved with the screen's state, which can reach the disk.
     val password = remember { TextFieldState() }
+    val desktopPassword = remember { TextFieldState() }
     var forget by remember { mutableStateOf(false) }
     val save = {
         if (edited.host.isNotBlank()) {
-            onSave(edited.trimmed(), password.text.toString().ifEmpty { if (forget) "" else null })
+            onSave(
+                edited.trimmed(),
+                password.text.toString().ifEmpty { if (forget) "" else null },
+                if (edited.desktopLogin == null) "" else desktopPassword.text.toString().ifEmpty { null },
+            )
         }
     }
     LaunchedEffect(Unit) { if (connection.host.isEmpty()) first.requestFocus() }
+    val scroll = rememberScrollState()
 
     AlertDialog(
         // A stray tap shouldn't lose what was typed.
-        onDismissRequest = { if (edited == connection && password.text.isEmpty() && !forget) onDismiss() },
+        onDismissRequest = {
+            val typed = password.text.isNotEmpty() || desktopPassword.text.isNotEmpty()
+            if (edited == connection && !typed && !forget) onDismiss()
+        },
         title = { Text(stringResource(if (saved) R.string.edit_connection else R.string.add_connection)) },
         text = {
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
+                Modifier.verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedTextField(
                     value = edited.host,
                     onValueChange = { edited = edited.copy(host = it) },
-                    modifier = Modifier.fillMaxWidth().focusRequester(first),
+                    modifier = Modifier.fillMaxWidth().focusRequester(first).keptInView(scroll),
                     label = { Text(stringResource(R.string.computer_name)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -90,7 +107,7 @@ fun ConnectionEditor(
                 OutlinedTextField(
                     value = edited.name,
                     onValueChange = { edited = edited.copy(name = it) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().keptInView(scroll),
                     label = { Text(stringResource(R.string.connection_name)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -101,7 +118,7 @@ fun ConnectionEditor(
                 OutlinedTextField(
                     value = edited.username,
                     onValueChange = { edited = edited.copy(username = it) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().keptInView(scroll),
                     label = { Text(stringResource(R.string.username_optional)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(
@@ -112,7 +129,7 @@ fun ConnectionEditor(
                 val keeping = hasPassword && !forget
                 OutlinedSecureTextField(
                     state = password,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().keptInView(scroll),
                     label = { Text(stringResource(R.string.password_optional)) },
                     supportingText = {
                         Text(stringResource(if (keeping) R.string.password_saved else R.string.password_asked))
@@ -129,6 +146,14 @@ fun ConnectionEditor(
                     ),
                     onKeyboardAction = { save() },
                 )
+                DesktopLoginFields(
+                    edited.desktopLogin,
+                    onChange = { edited = edited.copy(desktopLogin = it) },
+                    desktopPassword,
+                    hasDesktopPassword,
+                    scroll,
+                    onDone = save,
+                )
                 ColorChoice(edited.color) { edited = edited.copy(chosenColor = it) }
             }
         },
@@ -138,6 +163,66 @@ fun ConnectionEditor(
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+/** Scrolls to a text field again when the on-screen keyboard makes room for itself. */
+@Composable
+private fun Modifier.keptInView(scroll: ScrollState): Modifier {
+    val requester = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, scroll.viewportSize) { if (focused) requester.bringIntoView() }
+    return bringIntoViewRequester(requester).onFocusChanged { focused = it.isFocused }
+}
+
+/** The login to type into a login screen inside the remote desktop. */
+@Composable
+private fun DesktopLoginFields(
+    login: DesktopLogin?,
+    onChange: (DesktopLogin?) -> Unit,
+    password: TextFieldState,
+    hasPassword: Boolean,
+    scroll: ScrollState,
+    onDone: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(login != null, role = Role.Switch) { onChange(if (it) DesktopLogin() else null) },
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.desktop_login), style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.desktop_login_about), style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(login != null, onCheckedChange = null)
+    }
+    if (login == null) return
+    OutlinedTextField(
+        value = login.username,
+        onValueChange = { onChange(login.copy(username = it)) },
+        modifier = Modifier.fillMaxWidth().keptInView(scroll),
+        label = { Text(stringResource(R.string.desktop_username)) },
+        supportingText = { Text(stringResource(R.string.desktop_username_about)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+    )
+    OutlinedSecureTextField(
+        state = password,
+        modifier = Modifier.fillMaxWidth().keptInView(scroll),
+        label = { Text(stringResource(R.string.desktop_password)) },
+        supportingText = if (hasPassword) {
+            { Text(stringResource(R.string.password_saved)) }
+        } else {
+            null
+        },
+        keyboardOptions = KeyboardOptions(
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Done,
+        ),
+        onKeyboardAction = { onDone() },
     )
 }
 

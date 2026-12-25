@@ -16,9 +16,11 @@
 
 #include <freerdp/freerdp.h>
 #include <freerdp/channels/channels.h>
+#include <freerdp/channels/cliprdr.h>
 #include <freerdp/channels/disp.h>
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
+#include <freerdp/client/cliprdr.h>
 #include <freerdp/client/cmdline.h>
 #include <freerdp/client/disp.h>
 #include <freerdp/error.h>
@@ -30,6 +32,7 @@
 #include <winpr/input.h>
 #include <winpr/string.h>
 #include <winpr/synch.h>
+#include <winpr/user.h>
 #include <winpr/sysinfo.h>
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "plainrdp", __VA_ARGS__)
@@ -70,6 +73,15 @@ struct PrContext
 	BOOL resize_pending;
 	UINT32 resize_w, resize_h, resize_scale;
 	UINT64 layout_sent_ms; /* session loop's thread only */
+
+	CliprdrClientContext* clip; /* session loop's thread only */
+	/* Set on any thread, read on the session loop's. */
+	atomic_bool clip_ready, clip_has_text, clip_has_picture, clip_offer;
+	/* What to fetch of the computer's latest copy; a format of 0 is nothing.
+	 * The clipboard channel's thread only. */
+	UINT32 fetch_format;
+	PrClip fetch_kind;
+	BOOL fetch_waiting, fetch_stale;
 
 	/* What the user did, in order; written on any thread, so hold input_lock. */
 	CRITICAL_SECTION input_lock;
@@ -310,6 +322,20 @@ static BOOL pr_us_scancode(UINT32 c, DWORD* code, BOOL* shift)
 	return FALSE;
 }
 
+int pr_can_type(PrContext* pc, const uint16_t* utf16, size_t len)
+{
+	if (freerdp_settings_get_bool(pc->common.context.settings, FreeRDP_UnicodeInput))
+		return 1;
+	for (size_t i = 0; i < len; i++)
+	{
+		DWORD code = 0;
+		BOOL shift = FALSE;
+		if (!pr_us_scancode(utf16[i], &code, &shift))
+			return 0;
+	}
+	return 1;
+}
+
 /* Types one UTF-16 unit; surrogate pairs go as two, as RDP expects. */
 static void pr_send_char(PrContext* pc, UINT32 c)
 {
@@ -417,6 +443,178 @@ static void pr_add_input(PrContext* pc, PrInput in)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Clipboard: text and pictures. Either side says what it has when something
+ * is copied, and hands it over when asked. The callbacks run on the channel's
+ * thread. */
+
+/* The id this client gives its "PNG" format; registered ids are 0xC000 up. */
+#define PR_FORMAT_PNG 0xC0D0
+/* Pictures bigger than this aren't copied either way. */
+#define PR_CLIP_MAX_PICTURE (64u * 1024u * 1024u)
+
+/* Tells the server what the app's clipboard holds, if that changed. Session
+ * loop's thread only. */
+static void pr_service_clip(PrContext* pc)
+{
+	if (!pc->clip || !atomic_load(&pc->clip_ready) || !atomic_exchange(&pc->clip_offer, false))
+		return;
+	CLIPRDR_FORMAT formats[3] = { 0 };
+	UINT32 n = 0;
+	if (atomic_load(&pc->clip_has_text))
+		formats[n++].formatId = CF_UNICODETEXT;
+	if (atomic_load(&pc->clip_has_picture))
+	{
+		formats[n++].formatId = CF_DIB;
+		formats[n++] = (CLIPRDR_FORMAT){ .formatId = PR_FORMAT_PNG, .formatName = "PNG" };
+	}
+	CLIPRDR_FORMAT_LIST list = { 0 };
+	list.common.msgType = CB_FORMAT_LIST;
+	list.numFormats = n;
+	list.formats = formats;
+	if (pc->clip->ClientFormatList(pc->clip, &list) != CHANNEL_RC_OK)
+		LOG("clipboard: couldn't offer");
+}
+
+static UINT pr_clip_monitor_ready(CliprdrClientContext* clip, const CLIPRDR_MONITOR_READY* ready)
+{
+	WINPR_UNUSED(ready);
+	PrContext* pc = (PrContext*)clip->custom;
+	CLIPRDR_GENERAL_CAPABILITY_SET general = { 0 };
+	general.capabilitySetType = CB_CAPSTYPE_GENERAL;
+	general.capabilitySetLength = CB_CAPSTYPE_GENERAL_LEN;
+	general.version = CB_CAPS_VERSION_2;
+	general.generalFlags = CB_USE_LONG_FORMAT_NAMES;
+	CLIPRDR_CAPABILITIES caps = { 0 };
+	caps.cCapabilitiesSets = 1;
+	caps.capabilitySets = (CLIPRDR_CAPABILITY_SET*)&general;
+	const UINT rc = clip->ClientCapabilities(clip, &caps);
+	if (rc != CHANNEL_RC_OK)
+		return rc;
+	/* The server waits for a first list, even an empty one. */
+	atomic_store(&pc->clip_offer, true);
+	atomic_store(&pc->clip_ready, true);
+	(void)SetEvent(pc->wake);
+	return CHANNEL_RC_OK;
+}
+
+/* Asks for the latest copy, if there's something to ask for. */
+static UINT pr_clip_fetch(PrContext* pc, CliprdrClientContext* clip)
+{
+	if (pc->fetch_format == 0)
+		return CHANNEL_RC_OK;
+	CLIPRDR_FORMAT_DATA_REQUEST request = { 0 };
+	request.common.msgType = CB_FORMAT_DATA_REQUEST;
+	request.requestedFormatId = pc->fetch_format;
+	pc->fetch_waiting = TRUE;
+	return clip->ClientFormatDataRequest(clip, &request);
+}
+
+static UINT pr_clip_server_format_list(CliprdrClientContext* clip, const CLIPRDR_FORMAT_LIST* list)
+{
+	PrContext* pc = (PrContext*)clip->custom;
+	CLIPRDR_FORMAT_LIST_RESPONSE response = { 0 };
+	response.common.msgType = CB_FORMAT_LIST_RESPONSE;
+	response.common.msgFlags = CB_RESPONSE_OK;
+	const UINT rc = clip->ClientFormatListResponse(clip, &response);
+	if (rc != CHANNEL_RC_OK)
+		return rc;
+
+	BOOL text = FALSE;
+	UINT32 png = 0, dib = 0;
+	for (UINT32 i = 0; i < list->numFormats; i++)
+	{
+		const CLIPRDR_FORMAT* f = &list->formats[i];
+		if (f->formatId == CF_UNICODETEXT)
+			text = TRUE;
+		else if (f->formatId == CF_DIB || (f->formatId == CF_DIBV5 && !dib))
+			dib = f->formatId;
+		else if (f->formatName && strcmp(f->formatName, "PNG") == 0)
+			png = f->formatId;
+	}
+	/* Text that comes with a picture, such as cells of a spreadsheet, is what
+	 * the user is after. Fetched now, not on paste: Android has no way to ask
+	 * for it then. */
+	pc->fetch_format = text ? CF_UNICODETEXT : png ? png : dib;
+	pc->fetch_kind = text ? PR_CLIP_TEXT : png ? PR_CLIP_PNG : PR_CLIP_DIB;
+	/* Answers don't say which format they carry: if one is still due, skip it
+	 * when it comes and ask for this copy then. */
+	pc->fetch_stale = pc->fetch_waiting;
+	return pc->fetch_waiting ? CHANNEL_RC_OK : pr_clip_fetch(pc, clip);
+}
+
+static UINT pr_clip_server_data_response(CliprdrClientContext* clip,
+                                         const CLIPRDR_FORMAT_DATA_RESPONSE* response)
+{
+	PrContext* pc = (PrContext*)clip->custom;
+	if (!pc->fetch_waiting)
+		return CHANNEL_RC_OK;
+	pc->fetch_waiting = FALSE;
+	if (pc->fetch_stale)
+	{
+		pc->fetch_stale = FALSE;
+		return pr_clip_fetch(pc, clip);
+	}
+	const BYTE* data = response->requestedFormatData;
+	size_t size = response->common.dataLen;
+	if (!(response->common.msgFlags & CB_RESPONSE_OK) || !data)
+		return CHANNEL_RC_OK;
+	if (pc->fetch_kind == PR_CLIP_TEXT)
+	{
+		const size_t max = size - size % 2;
+		size = 0;
+		while (size < max && (data[size] || data[size + 1]))
+			size += 2;
+	}
+	else if (size > PR_CLIP_MAX_PICTURE)
+	{
+		LOG("clipboard: the picture is too big");
+		return CHANNEL_RC_OK;
+	}
+	if (size > 0)
+		pc->cb.copied(pc->cb.user, pc->fetch_kind, data, size);
+	return CHANNEL_RC_OK;
+}
+
+static UINT pr_clip_server_data_request(CliprdrClientContext* clip,
+                                        const CLIPRDR_FORMAT_DATA_REQUEST* request)
+{
+	PrContext* pc = (PrContext*)clip->custom;
+	const UINT32 format = request->requestedFormatId;
+	const BOOL picture = format == CF_DIB || format == PR_FORMAT_PNG;
+	size_t size = 0;
+	BYTE* data = NULL;
+	if (format == CF_UNICODETEXT && atomic_load(&pc->clip_has_text))
+	{
+		data = pc->cb.paste(pc->cb.user, PR_CLIP_TEXT, &size);
+		BYTE* ended = data ? realloc(data, size + 2) : NULL;
+		if (ended)
+		{
+			ended[size++] = 0;
+			ended[size++] = 0;
+		}
+		else
+			free(data);
+		data = ended;
+	}
+	else if (picture && atomic_load(&pc->clip_has_picture))
+		data = pc->cb.paste(pc->cb.user, format == CF_DIB ? PR_CLIP_DIB : PR_CLIP_PNG, &size);
+	if (data && (size > UINT32_MAX || (picture && size > PR_CLIP_MAX_PICTURE)))
+	{
+		free(data);
+		data = NULL;
+	}
+
+	CLIPRDR_FORMAT_DATA_RESPONSE response = { 0 };
+	response.common.msgType = CB_FORMAT_DATA_RESPONSE;
+	response.common.msgFlags = data ? CB_RESPONSE_OK : CB_RESPONSE_FAIL;
+	response.common.dataLen = data ? (UINT32)size : 0;
+	response.requestedFormatData = data;
+	const UINT rc = clip->ClientFormatDataResponse(clip, &response);
+	free(data);
+	return rc;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Channels */
 
 static void pr_on_channel_connected(void* context, const ChannelConnectedEventArgs* e)
@@ -427,6 +625,17 @@ static void pr_on_channel_connected(void* context, const ChannelConnectedEventAr
 		pc->disp = (DispClientContext*)e->pInterface;
 		pc->disp->custom = pc;
 		pc->disp->DisplayControlCaps = pr_disp_caps;
+	}
+	else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+	{
+		pc->clip = (CliprdrClientContext*)e->pInterface;
+		pc->fetch_format = 0;
+		pc->fetch_waiting = pc->fetch_stale = FALSE;
+		pc->clip->custom = pc;
+		pc->clip->MonitorReady = pr_clip_monitor_ready;
+		pc->clip->ServerFormatList = pr_clip_server_format_list;
+		pc->clip->ServerFormatDataRequest = pr_clip_server_data_request;
+		pc->clip->ServerFormatDataResponse = pr_clip_server_data_response;
 	}
 	else
 		freerdp_client_OnChannelConnectedEventHandler(context, e);
@@ -439,6 +648,11 @@ static void pr_on_channel_disconnected(void* context, const ChannelDisconnectedE
 	{
 		pc->disp = NULL;
 		atomic_store(&pc->disp_ready, false);
+	}
+	else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0)
+	{
+		pc->clip = NULL;
+		atomic_store(&pc->clip_ready, false);
 	}
 	else
 		freerdp_client_OnChannelDisconnectedEventHandler(context, e);
@@ -660,6 +874,7 @@ uint32_t pr_run(PrContext* pc)
 			break;
 		if (WaitForSingleObject(pc->wake, 0) == WAIT_OBJECT_0)
 			(void)ResetEvent(pc->wake);
+		pr_service_clip(pc);
 		pr_service_input(pc);
 		if (atomic_load(&pc->stop) || !freerdp_check_event_handles(context))
 			break;
@@ -698,6 +913,14 @@ void pr_resize(PrContext* pc, uint32_t width, uint32_t height, uint32_t scale)
 		pc->resize_pending = TRUE;
 	}
 	LeaveCriticalSection(&pc->resize_lock);
+	(void)SetEvent(pc->wake);
+}
+
+void pr_offer_clip(PrContext* pc, int has_text, int has_picture)
+{
+	atomic_store(&pc->clip_has_text, has_text != 0);
+	atomic_store(&pc->clip_has_picture, has_picture != 0);
+	atomic_store(&pc->clip_offer, true);
 	(void)SetEvent(pc->wake);
 }
 
