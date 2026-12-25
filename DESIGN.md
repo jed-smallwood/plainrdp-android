@@ -34,7 +34,7 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 | A session's thread, prompts and arguments | `Session.kt` |
 | Saved connections and passwords | `Connection.kt`, `PasswordStore.kt` |
 | What the app shows | `AppModel.kt`, which outlives the activity, and `OpenSession.kt` |
-| The Overview | `Overview.kt`, `Sidebar.kt`, `Avatar.kt`, `BackgroundFile.kt` |
+| The Overview | `Overview.kt`, `Sidebar.kt`, `Avatar.kt`, `AvatarFiles.kt`, `BackgroundFile.kt` |
 | A session's screen | `SessionScreen.kt`, `DesktopView.kt` |
 | Copy and paste | `SessionClipboard.kt`, `ClipboardPicture.kt` |
 | Dialogs | `Questions.kt`, `ConnectionDialogs.kt` |

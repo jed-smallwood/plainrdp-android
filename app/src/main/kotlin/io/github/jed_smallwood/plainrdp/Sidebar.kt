@@ -126,7 +126,11 @@ fun Sidebar(
             saved = model.isSaved(connection),
             hasPassword = connection.id in model.withPassword,
             hasDesktopPassword = PasswordStore.desktopLoginId(connection.id) in model.withPassword,
-            onSave = { it, password, desktop -> model.save(it, password, desktop); editing = null },
+            onSave = { it, password, desktop, picture ->
+                model.save(it, password, desktop, picture)
+                editing = null
+            },
+            readAvatar = model::readAvatar,
             onDismiss = { editing = null },
         )
     }

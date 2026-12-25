@@ -41,8 +41,8 @@ friendly app around it. There's a
 - **Types the second login for you.** If the remote desktop has a login screen of
   its own, such as GNOME's, Desktop Login types a saved login into it. Set it up
   in the connection's settings.
-- **Every computer has a colour.** It follows a connection from the sidebar to
-  the Overview.
+- **Every computer has a face.** Pick a colour or your own picture for each. It
+  follows a connection from the sidebar to the Overview.
 - **Just type a name.** Quick Connect takes a name or address. No form to fill
   in first.
 - **Passwords stay safe.** They're saved only if you ask, encrypted with a key

@@ -1,5 +1,10 @@
 package io.github.jed_smallwood.plainrdp
 
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,7 +64,9 @@ fun ConnectionEditor(
     hasPassword: Boolean,
     hasDesktopPassword: Boolean,
     /** A password is null if it's to stay as it is, and empty to forget it. */
-    onSave: (Connection, password: String?, desktopPassword: String?) -> Unit,
+    onSave: (Connection, password: String?, desktopPassword: String?, picture: Bitmap?) -> Unit,
+    /** Reads a picture chosen as the avatar. */
+    readAvatar: (Uri, onRead: (Bitmap) -> Unit) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var edited by remember { mutableStateOf(connection) }
@@ -68,12 +75,14 @@ fun ConnectionEditor(
     val password = remember { TextFieldState() }
     val desktopPassword = remember { TextFieldState() }
     var forget by remember { mutableStateOf(false) }
+    var picture by remember { mutableStateOf<Bitmap?>(null) }
     val save = {
         if (edited.host.isNotBlank()) {
             onSave(
                 edited.trimmed(),
                 password.text.toString().ifEmpty { if (forget) "" else null },
                 if (edited.desktopLogin == null) "" else desktopPassword.text.toString().ifEmpty { null },
+                picture,
             )
         }
     }
@@ -84,7 +93,7 @@ fun ConnectionEditor(
         // A stray tap shouldn't lose what was typed.
         onDismissRequest = {
             val typed = password.text.isNotEmpty() || desktopPassword.text.isNotEmpty()
-            if (edited == connection && !typed && !forget) onDismiss()
+            if (edited == connection && !typed && !forget && picture == null) onDismiss()
         },
         title = { Text(stringResource(if (saved) R.string.edit_connection else R.string.add_connection)) },
         text = {
@@ -153,6 +162,12 @@ fun ConnectionEditor(
                     hasDesktopPassword,
                     scroll,
                     onDone = save,
+                )
+                AvatarChoice(
+                    edited,
+                    picture,
+                    onChoose = { uri -> readAvatar(uri) { picture = it } },
+                    onRemove = { picture = null; edited = edited.copy(avatar = "") },
                 )
                 ColorChoice(edited.color) { edited = edited.copy(chosenColor = it) }
             }
@@ -224,6 +239,30 @@ private fun DesktopLoginFields(
         ),
         onKeyboardAction = { onDone() },
     )
+}
+
+@Composable
+private fun AvatarChoice(
+    connection: Connection,
+    picture: Bitmap?,
+    onChoose: (Uri) -> Unit,
+    onRemove: () -> Unit,
+) {
+    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { if (it != null) onChoose(it) }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Avatar(connection, 56.dp, picture)
+        FlowRow {
+            TextButton(onClick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
+                Text(stringResource(R.string.choose_picture))
+            }
+            if (picture != null || connection.avatar.isNotEmpty()) {
+                TextButton(onClick = onRemove) { Text(stringResource(R.string.remove_picture)) }
+            }
+        }
+    }
 }
 
 @Composable

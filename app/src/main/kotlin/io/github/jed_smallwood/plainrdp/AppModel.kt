@@ -33,6 +33,7 @@ class AppModel(
     private val passwords = PasswordStore(File(application.filesDir, "passwords.json"))
     private val settings = application.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val backgroundFile = BackgroundFile(application)
+    val avatars = AvatarFiles(File(application.filesDir, "avatars"))
 
     var connections by mutableStateOf(store.load().inOrder())
         private set
@@ -134,13 +135,38 @@ class AppModel(
 
     /**
      * Adds the connection, or changes the one with its id. Null leaves a
-     * password as it is, and an empty one forgets it.
+     * password as it is, and an empty one forgets it. A [picture] becomes the
+     * avatar.
      */
-    fun save(connection: Connection, password: String? = null, desktopPassword: String? = null) {
-        store(connections.filter { it.id != connection.id } + connection)
+    fun save(
+        edited: Connection,
+        password: String? = null,
+        desktopPassword: String? = null,
+        picture: Bitmap? = null,
+    ) {
+        val connection = if (picture == null) edited else withAvatar(edited, picture)
         sessions.find { it.connection.id == connection.id }?.connection = connection
+        store(connections.filter { it.id != connection.id } + connection)
         if (password != null) setPassword(connection, password)
         if (desktopPassword != null) storePassword(desktopLoginId(connection.id), desktopPassword)
+    }
+
+    private fun withAvatar(connection: Connection, picture: Bitmap): Connection = try {
+        connection.copy(avatar = avatars.add(picture))
+    } catch (_: IOException) {
+        toast(R.string.picture_not_saved)
+        connection
+    }
+
+    /** A picture the user chose, to show and then [save] as an avatar. */
+    fun readAvatar(picture: Uri, onRead: (Bitmap) -> Unit) {
+        viewModelScope.launch {
+            try {
+                onRead(AvatarFiles.read(getApplication<Application>().contentResolver, picture))
+            } catch (_: IOException) {
+                toast(R.string.picture_failed)
+            }
+        }
     }
 
     private fun setPassword(connection: Connection, password: String) {
@@ -196,6 +222,8 @@ class AppModel(
         connections = changed.inOrder()
         try {
             store.save(connections)
+            // A session may outlast its connection on the list.
+            avatars.keepOnly((connections + sessions.map { it.connection }).map { it.avatar }.toSet())
         } catch (_: IOException) {
             toast(R.string.save_failed)
         }
@@ -206,7 +234,7 @@ class AppModel(
             try {
                 background = backgroundFile.replace(picture)
             } catch (_: IOException) {
-                toast(R.string.background_failed)
+                toast(R.string.picture_failed)
             }
         }
     }

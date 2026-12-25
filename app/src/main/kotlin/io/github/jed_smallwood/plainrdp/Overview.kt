@@ -179,7 +179,11 @@ private fun Sessions(model: AppModel, screen: () -> AppModel.Screen, modifier: M
             saved = false,
             hasPassword = false,
             hasDesktopPassword = false,
-            onSave = { it, password, desktop -> model.save(it, password, desktop); saving = null },
+            onSave = { it, password, desktop, picture ->
+                model.save(it, password, desktop, picture)
+                saving = null
+            },
+            readAvatar = model::readAvatar,
             onDismiss = { saving = null },
         )
     }

@@ -9,7 +9,7 @@ class ConnectionTest {
     @Test fun savesAndLoads() {
         val connections = listOf(
             Connection("192.168.1.2:3390", "Büro \"2\"", "DOMAIN\\jo", AvatarColor.Teal),
-            Connection("web"),
+            Connection("web", avatar = "a.png"),
             Connection("desk", desktopLogin = DesktopLogin()),
             Connection("desk", desktopLogin = DesktopLogin("jo")),
         )

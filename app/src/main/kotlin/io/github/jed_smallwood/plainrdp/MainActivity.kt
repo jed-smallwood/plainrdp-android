@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 
 class MainActivity : ComponentActivity() {
@@ -45,7 +46,9 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 } else {
-                    Overview(model, ::screen)
+                    CompositionLocalProvider(LocalAvatarFiles provides model.avatars) {
+                        Overview(model, ::screen)
+                    }
                 }
                 model.sessions.find { it.question != null }?.let {
                     Question(it, canSave = model.isSaved(it.connection))

@@ -30,6 +30,9 @@
     <string name="copy_too_large">That\'s too much text to copy to the tablet.</string>
     <string name="password_not_saved">Couldn\'t save the password.</string>
     <string name="forget">Forget</string>
+    <string name="choose_picture">Choose Picture…</string>
+    <string name="remove_picture">Remove Picture</string>
+    <string name="picture_not_saved">Couldn\'t save the picture. The tablet may be out of storage.</string>
     <string name="blue">Blue</string>
     <string name="purple">Purple</string>
     <string name="pink">Pink</string>
@@ -50,7 +53,7 @@
     <string name="background_picture">Background Picture</string>
     <string name="choose_background">Choose Background Picture…</string>
     <string name="remove_background">Remove Background Picture</string>
-    <string name="background_failed">Couldn\'t open that picture.</string>
+    <string name="picture_failed">Couldn\'t open that picture.</string>
 
     <string name="disconnect_title">Disconnect from %1$s?</string>
     <string name="disconnect_message">Your apps there may keep running.</string>

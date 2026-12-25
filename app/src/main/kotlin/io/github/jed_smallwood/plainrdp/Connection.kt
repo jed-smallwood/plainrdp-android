@@ -19,6 +19,8 @@ data class Connection(
     val username: String = "",
     /** Null picks one from the id. */
     val chosenColor: AvatarColor? = null,
+    /** The name of a picture in [AvatarFiles]. Empty shows the initials. */
+    val avatar: String = "",
     val desktopLogin: DesktopLogin? = null,
     val id: String = UUID.randomUUID().toString(),
 ) {
@@ -117,6 +119,7 @@ class ConnectionStore(private val file: File) {
                     .put("name", c.name)
                     .put("username", c.username)
                 c.chosenColor?.let { item.put("color", it.name) }
+                if (c.avatar.isNotEmpty()) item.put("avatar", c.avatar)
                 c.desktopLogin?.let {
                     item.put("desktopLogin", JSONObject().put("username", it.username))
                 }
@@ -135,6 +138,7 @@ class ConnectionStore(private val file: File) {
                     name = item.optString("name"),
                     username = item.optString("username"),
                     chosenColor = AvatarColor.entries.find { it.name == item.optString("color") },
+                    avatar = item.optString("avatar"),
                     desktopLogin = item.optJSONObject("desktopLogin")
                         ?.let { DesktopLogin(it.optString("username")) },
                     id = item.getString("id"),
