@@ -10,11 +10,13 @@ data class Ending(@StringRes val title: Int, @StringRes val message: Int)
  * reason (such as ERRINFO_IDLE_TIMEOUT). [connected] says the desktop was
  * already open. Null if there's nothing to say.
  *
- * FreeRDP may give the server's reason as the error too.
+ * FreeRDP usually gives the server's reason as the error, and has cleared
+ * [info] by the time the session is over.
  */
 fun classify(error: String, info: String, connected: Boolean = false): Ending? {
     fun error(vararg names: String) = names.any { it in error }
-    fun info(vararg names: String) = names.any { it in info }
+    val reason = if (error.startsWith("ERRINFO_")) error else info
+    fun reason(vararg names: String) = names.any { it in reason }
 
     return when {
         error("LOGON_TYPE_NOT_GRANTED") -> Ending(R.string.access_denied, R.string.access_denied_message)
@@ -39,12 +41,12 @@ fun classify(error: String, info: String, connected: Boolean = false): Ending? {
         error.isNotEmpty() && !error("SUCCESS", "ERRINFO_") ->
             Ending(R.string.connection_failed, R.string.connection_failed_message)
 
-        info("DISCONNECTED_BY_OTHERCONNECTION") ->
+        reason("DISCONNECTED_BY_OTHER_CONNECTION") ->
             Ending(R.string.disconnected, R.string.opened_elsewhere)
-        info("IDLE_TIMEOUT") -> Ending(R.string.disconnected, R.string.idle)
-        info("LOGON_TIMEOUT") -> Ending(R.string.disconnected, R.string.sign_in_timeout)
+        reason("IDLE_TIMEOUT") -> Ending(R.string.disconnected, R.string.idle)
+        reason("LOGON_TIMEOUT") -> Ending(R.string.disconnected, R.string.sign_in_timeout)
         // Signing out, or being signed out.
-        info.isEmpty() || info("SUCCESS", "ERRINFO_NONE", "LOGOFF_BY_USER", "RPC_INITIATED") -> null
+        reason.isEmpty() || reason("SUCCESS", "ERRINFO_NONE", "LOGOFF_BY_USER", "RPC_INITIATED") -> null
         else -> Ending(R.string.connection_failed, R.string.connection_failed_message)
     }
 }

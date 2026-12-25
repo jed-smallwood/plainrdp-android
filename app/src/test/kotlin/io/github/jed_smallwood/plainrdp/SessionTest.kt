@@ -30,16 +30,17 @@ class SessionTest {
 
     @Test fun serverReasons() {
         assertEquals(R.string.idle, classify("", "ERRINFO_IDLE_TIMEOUT")?.message)
-        assertEquals(R.string.opened_elsewhere, classify("", "ERRINFO_DISCONNECTED_BY_OTHERCONNECTION")?.message)
+        assertEquals(R.string.opened_elsewhere, classify("", "ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION")?.message)
     }
 
     /** As FreeRDP reports them. */
-    @Test fun serverReasonsGivenAsErrorsToo() {
-        fun ending(reason: String) = classify(reason, reason, connected = true)
+    @Test fun serverReasonsGivenAsErrors() {
+        fun ending(reason: String) = classify(reason, "", connected = true)
         assertNull(ending("ERRINFO_LOGOFF_BY_USER"))
         assertNull(ending("ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER"))
         assertEquals(R.string.idle, ending("ERRINFO_IDLE_TIMEOUT")?.message)
-        assertEquals(R.string.opened_elsewhere, ending("ERRINFO_DISCONNECTED_BY_OTHERCONNECTION")?.message)
+        assertEquals(R.string.sign_in_timeout, ending("ERRINFO_LOGON_TIMEOUT")?.message)
+        assertEquals(R.string.opened_elsewhere, ending("ERRINFO_DISCONNECTED_BY_OTHER_CONNECTION")?.message)
         assertEquals(R.string.connection_failed, ending("ERRINFO_SOMETHING_NEW")?.title)
     }
 
