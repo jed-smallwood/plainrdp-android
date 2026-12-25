@@ -33,6 +33,16 @@ class SessionTest {
         assertEquals(R.string.opened_elsewhere, classify("", "ERRINFO_DISCONNECTED_BY_OTHERCONNECTION")?.message)
     }
 
+    /** As FreeRDP reports them. */
+    @Test fun serverReasonsGivenAsErrorsToo() {
+        fun ending(reason: String) = classify(reason, reason, connected = true)
+        assertNull(ending("ERRINFO_LOGOFF_BY_USER"))
+        assertNull(ending("ERRINFO_RPC_INITIATED_DISCONNECT_BY_USER"))
+        assertEquals(R.string.idle, ending("ERRINFO_IDLE_TIMEOUT")?.message)
+        assertEquals(R.string.opened_elsewhere, ending("ERRINFO_DISCONNECTED_BY_OTHERCONNECTION")?.message)
+        assertEquals(R.string.connection_failed, ending("ERRINFO_SOMETHING_NEW")?.title)
+    }
+
     @Test fun argumentsKeepWidthEven() {
         val args = arguments("r2d2", 2001, 1200, 150).map { it.decodeToString() }
         assertTrue("/v:r2d2" in args)

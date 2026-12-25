@@ -211,6 +211,9 @@ private fun SessionTile(
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             when {
+                session.reconnecting -> Notice(
+                    stringResource(R.string.reconnecting), null,
+                ) { CircularProgressIndicator(Modifier.padding(bottom = 8.dp)) }
                 connected -> SessionPicture(session)
                 session.phase == OpenSession.Phase.Connecting -> Notice(
                     stringResource(R.string.connecting), null,

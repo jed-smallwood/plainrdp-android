@@ -11,6 +11,7 @@ import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -28,6 +29,18 @@ class DesktopView(context: Context) : View(context) {
         }
 
     var input: RemoteInput? = null
+
+    /** What a mouse or trackpad's pointer looks like. Null is the usual arrow. */
+    var pointer: PointerShape? = null
+        set(shape) {
+            if (field === shape) return
+            field = shape
+            pointerIcon = when {
+                shape == null -> null
+                shape.picture == null -> PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL)
+                else -> PointerIcon.create(shape.picture, shape.x.toFloat(), shape.y.toFloat())
+            }
+        }
 
     /** Called with the view's size, first and whenever it changes. */
     var onResize: ((width: Int, height: Int) -> Unit)? = null

@@ -13,8 +13,8 @@ object Native {
     /** Where FreeRDP keeps the certificates it's told to remember. */
     @JvmStatic external fun setHome(dir: ByteArray)
 
-    /** Takes FreeRDP arguments. Returns 0 if they're invalid. */
-    @JvmStatic external fun create(args: Array<ByteArray>, events: NativeEvents): Long
+    /** Takes FreeRDP arguments, and whether to offer H.264. Returns 0 if they're invalid. */
+    @JvmStatic external fun create(args: Array<ByteArray>, video: Boolean, events: NativeEvents): Long
 
     /** Connects and blocks until the session ends: FreeRDP's error, and the server's reason. */
     @JvmStatic external fun run(session: Long): Array<ByteArray>
@@ -46,7 +46,21 @@ interface NativeEvents {
     /** The desktop has a new size: returns the bitmap to draw it into. */
     fun onSurface(width: Int, height: Int): Bitmap?
     fun onFrame()
+
+    /** Also after each reconnect. */
     fun onConnected()
+
+    /**
+     * The connection dropped ([first]), or connecting again failed. Blocks
+     * until it's time to try, and returns true; or returns false to give up.
+     */
+    fun onRetry(first: Boolean): Boolean
+
+    /**
+     * The mouse pointer changed: its colours, and the spot in it that points.
+     * Null is the usual arrow, and a [width] of 0 hides it.
+     */
+    fun onPointer(pixels: IntArray?, width: Int, height: Int, x: Int, y: Int)
 
     /** Returns 1 to accept and remember, 2 to accept once, 0 to refuse. */
     fun onCertificate(

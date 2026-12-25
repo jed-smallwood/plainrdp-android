@@ -14,5 +14,5 @@ target_include_directories(plainrdp SYSTEM PRIVATE "${DEPS}/include/freerdp3" "$
 file(GLOB DEP_LIBS CONFIGURE_DEPENDS "${DEPS}/lib/*.a")
 target_link_libraries(
   plainrdp PRIVATE -Wl,--start-group ${DEP_LIBS} -Wl,--end-group -Wl,--exclude-libs,ALL -Wl,--gc-sections
-                   android log jnigraphics OpenSLES aaudio z dl m
+                   android log jnigraphics OpenSLES aaudio mediandk z dl m
 )

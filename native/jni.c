@@ -26,7 +26,7 @@ static JavaVM* g_vm;
 static pthread_key_t g_attached;
 static jclass g_bytes;
 static jmethodID g_on_surface, g_on_frame, g_on_connected, g_on_certificate, g_on_sign_in,
-    g_on_copied, g_on_copied_picture, g_on_paste, g_on_paste_picture;
+    g_on_retry, g_on_pointer, g_on_copied, g_on_copied_picture, g_on_paste, g_on_paste_picture;
 
 static void detach(void* attached)
 {
@@ -144,6 +144,40 @@ static void on_connected(void* user)
 	(void)threw(env);
 }
 
+static int on_retry(void* user, int first)
+{
+	Session* s = user;
+	JNIEnv* env = get_env();
+	if (!env)
+		return 0;
+	const jboolean again =
+	    (*env)->CallBooleanMethod(env, s->events, g_on_retry, (jboolean)(first != 0));
+	return !threw(env) && again;
+}
+
+static void on_pointer(void* user, const uint8_t* pixels, uint32_t width, uint32_t height,
+                       uint32_t x, uint32_t y)
+{
+	Session* s = user;
+	JNIEnv* env = get_env();
+	if (!env || width > 1024 || height > 1024)
+		return;
+	jintArray shape = NULL;
+	if (pixels)
+	{
+		const jsize size = (jsize)(width * height);
+		shape = (*env)->NewIntArray(env, size);
+		if (threw(env) || !shape)
+			return;
+		/* BGRA bytes are Android's colour numbers. */
+		(*env)->SetIntArrayRegion(env, shape, 0, size, (const jint*)(const void*)pixels);
+	}
+	(*env)->CallVoidMethod(env, s->events, g_on_pointer, shape, (jint)width, (jint)height, (jint)x,
+	                       (jint)y);
+	(void)threw(env);
+	(*env)->DeleteLocalRef(env, shape);
+}
+
 static uint32_t on_verify_cert(void* user, const char* host, uint16_t port,
                                const char* common_name, const char* issuer,
                                const char* fingerprint, int changed, const char* old_fingerprint,
@@ -244,7 +278,8 @@ static void native_set_home(JNIEnv* env, jclass cls, jbyteArray dir)
 		setenv("HOME", buf, 1);
 }
 
-static jlong native_create(JNIEnv* env, jclass cls, jobjectArray args, jobject events)
+static jlong native_create(JNIEnv* env, jclass cls, jobjectArray args, jboolean video,
+                           jobject events)
 {
 	(void)cls;
 	const jsize n = (*env)->GetArrayLength(env, args);
@@ -270,9 +305,11 @@ static jlong native_create(JNIEnv* env, jclass cls, jobjectArray args, jobject e
 			                     .verify_cert = on_verify_cert,
 			                     .authenticate = on_authenticate,
 			                     .connected = on_connected,
+			                     .retry = on_retry,
+			                     .pointer = on_pointer,
 			                     .copied = on_copied,
 			                     .paste = on_paste };
-		s->pc = pr_new((int)n + 1, argv, &cb);
+		s->pc = pr_new((int)n + 1, argv, video, &cb);
 		if (!s->pc)
 		{
 			(*env)->DeleteGlobalRef(env, s->events);
@@ -421,7 +458,9 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved)
 	                                  : NULL;
 	g_on_sign_in =
 	    g_on_certificate ? (*env)->GetMethodID(env, events, "onSignIn", "([B[B)[[B") : NULL;
-	g_on_copied = g_on_sign_in ? (*env)->GetMethodID(env, events, "onCopied", "([C)V") : NULL;
+	g_on_retry = g_on_sign_in ? (*env)->GetMethodID(env, events, "onRetry", "(Z)Z") : NULL;
+	g_on_pointer = g_on_retry ? (*env)->GetMethodID(env, events, "onPointer", "([IIIII)V") : NULL;
+	g_on_copied = g_on_pointer ? (*env)->GetMethodID(env, events, "onCopied", "([C)V") : NULL;
 	g_on_copied_picture =
 	    g_on_copied ? (*env)->GetMethodID(env, events, "onCopiedPicture", "([BZ)V") : NULL;
 	g_on_paste = g_on_copied_picture
@@ -434,7 +473,7 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* reserved)
 
 	const JNINativeMethod methods[] = {
 		{ "setHome", "([B)V", (void*)native_set_home },
-		{ "create", "([[BL" PKG "NativeEvents;)J", (void*)native_create },
+		{ "create", "([[BZL" PKG "NativeEvents;)J", (void*)native_create },
 		{ "run", "(J)[[B", (void*)native_run },
 		{ "stop", "(J)V", (void*)native_stop },
 		{ "resize", "(JIII)V", (void*)native_resize },

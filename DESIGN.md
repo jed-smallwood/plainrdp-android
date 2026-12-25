@@ -42,6 +42,7 @@ and trackpad. The first test device is a Fire Max 11 with Google Play installed.
 | Fingers; mouse and trackpad | `TouchInput.kt`, `MouseInput.kt` |
 | Zooming and panning | `Viewport.kt` |
 | On-screen keyboard and the keys it lacks | `TypingConnection.kt`, `KeyBar.kt` |
+| When to connect again | `Retries.kt` |
 | How a session ended, in words | `Ending.kt` |
 
 How it fits together:
@@ -61,8 +62,17 @@ How it fits together:
   can swallow some and leave them stuck in the session.
 - Android keeps some shortcuts for itself, such as Win, Alt+Tab and Ctrl+Space.
   The key bar is the way to send those.
-- FreeRDP is built without H.264, so servers send its other codecs. The
-  tablet's hardware decoder (MediaCodec) is the way to add it.
+- Servers may send H.264, which FreeRDP gives to the tablet's decoder
+  (MediaCodec). `freerdp.patch` configures that for the desktop's
+  real size. Some decoders hold pictures back, which would leave the desktop a
+  step behind. If one does, or fails, the session connects again without H.264.
+  Desktops larger than the decoder takes don't use H.264 at all: on the Fire
+  Max 11 that's GNOME's at full width, 2016 pixels for a limit of 2000.
+- Sound plays through AAudio, in FreeRDP. The tablet's volume keys set how loud.
+- A session that loses its connection connects again by itself, with growing
+  pauses (`Retries.kt`), unless the computer ended it. There's no service to
+  keep sessions alive while the app is out of sight: they come back when it
+  does. If Android ended the app meanwhile, it opens them again.
 - Several sessions run at once, each on its own thread. Back goes to the
   Overview, which redraws their pictures four times a second.
 - Copy and paste is for text and pictures, and only with the session in front,
@@ -85,10 +95,6 @@ How it fits together:
 - The menu in a session isn't a popup, and nothing in it takes the focus. A
   popup is a window of its own: opening it would let go of held keys and stop
   the clipboard.
-
-Still to carry over from the Linux app:
-
-- Pointer shapes, for trackpads and mice.
 
 On Linux each session is its own process, so a crash ends only that session.
 Here a native crash would end the app. Revisit if that happens in practice.

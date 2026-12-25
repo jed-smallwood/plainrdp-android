@@ -1,6 +1,8 @@
 package io.github.jed_smallwood.plainrdp
 
 import android.graphics.Bitmap
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.CompletableFuture
@@ -21,6 +23,13 @@ data class Certificate(
 
 enum class CertificateAnswer(val code: Int) { Refuse(0), Remember(1), Once(2) }
 
+/** The computer's mouse pointer. ([x], [y]) in it is the spot that points. */
+class PointerShape(val picture: Bitmap?, val x: Int, val y: Int) {
+    companion object {
+        val Hidden = PointerShape(null, 0, 0)
+    }
+}
+
 class SignIn(val username: String, val password: String, val domain: String)
 
 /**
@@ -40,6 +49,13 @@ class Session(
         /** The bitmap's contents changed. Called on the session's threads. */
         fun onFrame()
         fun onConnected()
+
+        /** The connection dropped, and it's trying to connect again. */
+        fun onDropped()
+        fun onReconnected()
+
+        /** Null is the usual arrow. */
+        fun onPointer(shape: PointerShape?)
         fun onCertificate(certificate: Certificate)
         fun onSignIn(username: String, domain: String)
 
@@ -63,6 +79,7 @@ class Session(
     private val lock = Any()
     private var handle = 0L
     private val stopped = AtomicBoolean()
+    private val retries = Retries()
 
     // The question the session thread is waiting on, if any.
     @Volatile private var certificateAnswer: CompletableFuture<CertificateAnswer>? = null
@@ -70,7 +87,7 @@ class Session(
 
     fun start() {
         thread(name = "rdp-session") {
-            val session = Native.create(arguments(host, width, height, scale), events)
+            val session = Native.create(arguments(host, width, height, scale), canDecode(width, height), events)
             if (session == 0L) {
                 main.post { listener.onEnded("BAD_ARGUMENTS", "") }
                 return@thread
@@ -88,10 +105,14 @@ class Session(
 
     fun stop() {
         stopped.set(true)
+        retries.stop()
         certificateAnswer?.complete(CertificateAnswer.Refuse)
         signInAnswer?.complete(null)
         synchronized(lock) { if (handle != 0L) Native.stop(handle) }
     }
+
+    /** Whether the user can see the app. */
+    fun setVisible(visible: Boolean) = retries.setVisible(visible)
 
     fun resize(width: Int, height: Int, scale: Int) {
         synchronized(lock) { if (handle != 0L) Native.resize(handle, width, height, scale) }
@@ -142,8 +163,31 @@ class Session(
 
         override fun onFrame() = listener.onFrame()
 
+        // The session's own thread only.
+        private var connected = false
+
         override fun onConnected() {
-            main.post { listener.onConnected() }
+            val again = connected
+            connected = true
+            main.post { if (again) listener.onReconnected() else listener.onConnected() }
+        }
+
+        override fun onRetry(first: Boolean): Boolean {
+            if (first) main.post { listener.onDropped() }
+            return retries.next(first)
+        }
+
+        override fun onPointer(pixels: IntArray?, width: Int, height: Int, x: Int, y: Int) {
+            val shape = when {
+                pixels == null -> null
+                width == 0 -> PointerShape.Hidden
+                else -> PointerShape(
+                    Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888),
+                    x.coerceIn(0, width - 1),
+                    y.coerceIn(0, height - 1),
+                )
+            }
+            main.post { listener.onPointer(shape) }
         }
 
         override fun onCopied(text: CharArray) {
@@ -194,6 +238,21 @@ class Session(
     }
 }
 
+/**
+ * Whether the tablet's H.264 decoder takes a desktop this large. GNOME Remote
+ * Desktop rounds the width up to a multiple of 32, and a decoder that gets
+ * more than it can take fails.
+ */
+private fun canDecode(width: Int, height: Int): Boolean {
+    val type = MediaFormat.MIMETYPE_VIDEO_AVC
+    // The one Android picks for this type.
+    val decoder = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+        .find { !it.isEncoder && type in it.supportedTypes } ?: return false
+    fun roundUp(size: Int, to: Int) = (size + to - 1) / to * to
+    return decoder.getCapabilitiesForType(type).videoCapabilities
+        ?.isSizeSupported(roundUp(width, 32), roundUp(height, 16)) == true
+}
+
 /** FreeRDP's command-line arguments for a connection. */
 fun arguments(host: String, width: Int, height: Int, scale: Int): Array<ByteArray> = listOf(
     "/v:$host",
@@ -207,5 +266,5 @@ fun arguments(host: String, width: Int, height: Int, scale: Int): Array<ByteArra
     // GNOME Remote Desktop refuses clients that don't offer the graphics pipeline.
     "/gfx",
     "+clipboard",
-    "/audio-mode:none",
+    "/sound",
 ).map { it.encodeToByteArray() }.toTypedArray()

@@ -9,6 +9,8 @@ data class Ending(@StringRes val title: Int, @StringRes val message: Int)
  * Maps FreeRDP's error (such as ERRCONNECT_LOGON_FAILURE) and the server's
  * reason (such as ERRINFO_IDLE_TIMEOUT). [connected] says the desktop was
  * already open. Null if there's nothing to say.
+ *
+ * FreeRDP may give the server's reason as the error too.
  */
 fun classify(error: String, info: String, connected: Boolean = false): Ending? {
     fun error(vararg names: String) = names.any { it in error }
@@ -34,13 +36,15 @@ fun classify(error: String, info: String, connected: Boolean = false): Ending? {
             Ending(R.string.no_answer, R.string.no_answer_message)
         // Refusing the certificate or cancelling the sign-in.
         error("CONNECT_CANCELLED") -> null
-        error.isNotEmpty() && !error("SUCCESS") ->
+        error.isNotEmpty() && !error("SUCCESS", "ERRINFO_") ->
             Ending(R.string.connection_failed, R.string.connection_failed_message)
 
         info("DISCONNECTED_BY_OTHERCONNECTION") ->
             Ending(R.string.disconnected, R.string.opened_elsewhere)
         info("IDLE_TIMEOUT") -> Ending(R.string.disconnected, R.string.idle)
         info("LOGON_TIMEOUT") -> Ending(R.string.disconnected, R.string.sign_in_timeout)
-        else -> null
+        // Signing out, or being signed out.
+        info.isEmpty() || info("SUCCESS", "ERRINFO_NONE", "LOGOFF_BY_USER", "RPC_INITIATED") -> null
+        else -> Ending(R.string.connection_failed, R.string.connection_failed_message)
     }
 }

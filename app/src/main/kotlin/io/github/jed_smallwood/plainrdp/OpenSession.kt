@@ -39,6 +39,12 @@ class OpenSession(
     var ending by mutableStateOf<Ending?>(null)
         private set
 
+    /** The connection dropped, and it's trying to connect again. */
+    var reconnecting by mutableStateOf(false)
+        private set
+    var pointer by mutableStateOf<PointerShape?>(null)
+        private set
+
     /** Null once it has ended. */
     var input by mutableStateOf<RemoteInput?>(null)
         private set
@@ -64,7 +70,8 @@ class OpenSession(
     private var session: Session? = null
     private var typingLogin = false
 
-    fun start(width: Int, height: Int, scale: Int) {
+    /** [visible] says whether the user can see the app. */
+    fun start(width: Int, height: Int, scale: Int, visible: Boolean = true) {
         phase = Phase.Connecting
         ending = null
         passwordToSave = null
@@ -72,6 +79,7 @@ class OpenSession(
         val session = Session(connection.host, width, height, scale, listener)
         this.session = session
         input = RemoteInput(session)
+        session.setVisible(visible)
         session.start()
     }
 
@@ -83,6 +91,10 @@ class OpenSession(
     fun stop() {
         question = null
         session?.stop()
+    }
+
+    fun setVisible(visible: Boolean) {
+        session?.setVisible(visible)
     }
 
     fun resize(width: Int, height: Int, scale: Int) {
@@ -99,7 +111,7 @@ class OpenSession(
         val session = session ?: return true
         val input = input ?: return true
         // Twice at once would mix the two up.
-        if (phase != Phase.Connected || typingLogin) return true
+        if (phase != Phase.Connected || reconnecting || typingLogin) return true
         if (!session.canType(username + password)) return false
         typingLogin = true
         try {
@@ -109,7 +121,7 @@ class OpenSession(
                 // GNOME asks for the password on a second screen.
                 delay(PASSWORD_SCREEN_MS)
                 // It may have ended meanwhile, or even been started again.
-                if (this.session !== session) return true
+                if (this.session !== session || reconnecting) return true
                 input.releaseAll()
             }
             input.type(password + "\n")
@@ -146,6 +158,21 @@ class OpenSession(
             savedPasswordFailed = false
             clipboard.attach(session)
             owner.onConnected(this@OpenSession)
+        }
+
+        override fun onDropped() {
+            reconnecting = true
+            // The session forgets what's held down, so this must too.
+            input?.releaseAll()
+        }
+
+        override fun onReconnected() {
+            input?.releaseAll()
+            reconnecting = false
+        }
+
+        override fun onPointer(shape: PointerShape?) {
+            pointer = shape
         }
 
         override fun onCertificate(certificate: Certificate) {
@@ -190,6 +217,8 @@ class OpenSession(
             input = null
             question = null
             desktop = null
+            pointer = null
+            reconnecting = false
             phase = Phase.Ended
             owner.onEnded(this@OpenSession)
         }

@@ -4,12 +4,14 @@ import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,7 +22,10 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 
 /** What the app shows. Outlives the activity when it's recreated. */
-class AppModel(application: Application) : AndroidViewModel(application), OpenSession.Owner {
+class AppModel(
+    application: Application,
+    private val saved: SavedStateHandle,
+) : AndroidViewModel(application), OpenSession.Owner {
     /** The size of the window, for the desktops of new sessions. */
     data class Screen(val width: Int, val height: Int, val scale: Int)
 
@@ -37,6 +42,12 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
     var showing by mutableStateOf<OpenSession?>(null)
         private set
 
+    /** Whether the user can see the app. */
+    private var visible = true
+
+    /** The ids of sessions that [reopen] opened behind another. */
+    private val behind = mutableSetOf<String>()
+
     /** The [PasswordStore] ids that have a saved password. */
     var withPassword by mutableStateOf(emptySet<String>())
         private set
@@ -48,6 +59,13 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
         private set
 
     init {
+        saved.setSavedStateProvider(OPEN) {
+            val open = sessions.filter { it.phase == OpenSession.Phase.Connected }
+            Bundle().apply {
+                putString(CONNECTIONS, ConnectionStore.encode(open.map { it.connection }))
+                putString(SHOWING, showing?.connection?.id)
+            }
+        }
         Native.setHome(application.filesDir.path.encodeToByteArray())
         viewModelScope.launch { background = backgroundFile.load() }
         viewModelScope.launch { withPassword = withContext(Dispatchers.IO) { passwords.ids() } }
@@ -66,12 +84,31 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
                 val clipboard = SessionClipboard(getApplication()) { toast(R.string.copy_too_large) }
                 val session = OpenSession(connection, this, clipboard)
                 sessions += session
-                session.start(screen.width, screen.height, screen.scale)
+                session.start(screen.width, screen.height, screen.scale, visible)
             }
             OpenSession.Phase.Connecting -> {}
             OpenSession.Phase.Connected -> showing = open
-            OpenSession.Phase.Ended -> open.start(screen.width, screen.height, screen.scale)
+            OpenSession.Phase.Ended -> open.start(screen.width, screen.height, screen.scale, visible)
         }
+    }
+
+    /**
+     * Android may end the app while it's out of sight, and its sessions with
+     * it. Opens those again when the user comes back.
+     */
+    fun reopen(screen: Screen) {
+        val before = saved.remove<Bundle>(OPEN) ?: return
+        val open = ConnectionStore.decode(before.getString(CONNECTIONS) ?: return)
+        for (connection in open) {
+            if (connection.id != before.getString(SHOWING)) behind += connection.id
+            // It may have been changed since.
+            open(connections.find { it.id == connection.id } ?: connection, screen)
+        }
+    }
+
+    fun setVisible(now: Boolean) {
+        visible = now
+        sessions.forEach { it.setVisible(now) }
     }
 
     fun quickConnect(host: String, screen: Screen) {
@@ -113,7 +150,7 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
 
     private fun storePassword(id: String, password: String) {
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) {
+            val stored = withContext(Dispatchers.IO) {
                 try {
                     if (password.isEmpty()) passwords.remove(id)
                     else passwords.set(id, password)
@@ -124,7 +161,7 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
                     false
                 }
             }
-            if (!saved) toast(R.string.password_not_saved)
+            if (!stored) toast(R.string.password_not_saved)
             withPassword = withContext(Dispatchers.IO) { passwords.ids() }
         }
     }
@@ -181,7 +218,7 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
 
     override fun onConnected(session: OpenSession) {
         // Unless the user has moved on to another one.
-        if (showing == null) showing = session
+        if (!behind.remove(session.connection.id) && showing == null) showing = session
         val connection = session.connection
         val password = session.passwordToSave
         val username = session.signedInAs
@@ -193,6 +230,7 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
     }
 
     override fun onEnded(session: OpenSession) {
+        behind -= session.connection.id
         if (showing === session) showing = null
         // It stays in the Overview if there's something to say.
         if (session.ending == null) sessions -= session
@@ -205,5 +243,8 @@ class AppModel(application: Application) : AndroidViewModel(application), OpenSe
 
     private companion object {
         const val COMPACT = "compact-sidebar"
+        const val OPEN = "open-sessions"
+        const val CONNECTIONS = "connections"
+        const val SHOWING = "showing"
     }
 }

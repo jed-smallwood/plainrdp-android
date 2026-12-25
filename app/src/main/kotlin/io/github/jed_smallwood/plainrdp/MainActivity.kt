@@ -18,9 +18,20 @@ class MainActivity : ComponentActivity() {
         return AppModel.Screen(window.width(), window.height(), scale)
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.setVisible(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        model.setVisible(false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        model.reopen(screen())
         setContent {
             PlainRdpTheme {
                 val showing = model.showing

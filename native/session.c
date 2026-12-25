@@ -18,11 +18,14 @@
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/cliprdr.h>
 #include <freerdp/channels/disp.h>
+#include <freerdp/channels/rdpgfx.h>
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
 #include <freerdp/client/cliprdr.h>
 #include <freerdp/client/cmdline.h>
 #include <freerdp/client/disp.h>
+#include <freerdp/client/rdpgfx.h>
+#include <freerdp/codec/color.h>
 #include <freerdp/error.h>
 #include <freerdp/event.h>
 #include <freerdp/gdi/gdi.h>
@@ -90,7 +93,21 @@ struct PrContext
 	size_t input_len, input_size;
 	/* Modifiers held down in the session. Session loop's thread only. */
 	UINT32 held;
+
+	/* FreeRDP's own handler, which ours calls. */
+	pcRdpgfxDecodeResult decode_result;
+	/* The H.264 decoder failed. Set on the channel's thread. */
+	atomic_bool video_failed;
+	/* Session loop's thread only. */
+	BOOL video, video_failed_before;
+	/* The sign-in, for connecting again. */
+	char *username, *password, *domain;
+	BOOL reconnecting;
+	UINT64 connected_ms;
 };
+
+/* This device's H.264 decoder doesn't work with RDP. */
+static atomic_bool g_no_video;
 
 static PrContext* pr_ctx(rdpContext* context)
 {
@@ -144,31 +161,65 @@ static BOOL pr_desktop_resize(rdpContext* context)
 }
 
 /* ------------------------------------------------------------------------ */
-/* Pointer: shapes aren't shown yet, but FreeRDP calls these */
+/* Pointer. FreeRDP keeps the shapes that the server has sent, and frees them. */
+
+typedef struct
+{
+	rdpPointer pointer;
+	BYTE* pixels;
+} PrPointer;
 
 static BOOL pr_pointer_new(rdpContext* context, rdpPointer* pointer)
 {
-	WINPR_UNUSED(context);
-	WINPR_UNUSED(pointer);
+	PrPointer* shape = (PrPointer*)pointer;
+	const UINT32 w = pointer->width, h = pointer->height;
+	if (w == 0 || h == 0)
+		return TRUE;
+	shape->pixels = calloc((size_t)w * h, 4);
+	if (!shape->pixels)
+		return FALSE;
+	if (!freerdp_image_copy_from_pointer_data(shape->pixels, PIXEL_FORMAT_BGRA32, w * 4, 0, 0, w, h,
+	                                          pointer->xorMaskData, pointer->lengthXorMask,
+	                                          pointer->andMaskData, pointer->lengthAndMask,
+	                                          pointer->xorBpp, &context->gdi->palette))
+	{
+		/* The arrow will do; it isn't worth ending the session. */
+		free(shape->pixels);
+		shape->pixels = NULL;
+	}
 	return TRUE;
 }
 
 static void pr_pointer_free(rdpContext* context, rdpPointer* pointer)
 {
 	WINPR_UNUSED(context);
-	WINPR_UNUSED(pointer);
+	PrPointer* shape = (PrPointer*)pointer;
+	free(shape->pixels);
+	shape->pixels = NULL;
+}
+
+static BOOL pr_pointer_set_null(rdpContext* context)
+{
+	static const BYTE none[4] = { 0 };
+	PrContext* pc = pr_ctx(context);
+	pc->cb.pointer(pc->cb.user, none, 0, 0, 0, 0);
+	return TRUE;
 }
 
 static BOOL pr_pointer_set(rdpContext* context, rdpPointer* pointer)
 {
-	WINPR_UNUSED(context);
-	WINPR_UNUSED(pointer);
+	PrContext* pc = pr_ctx(context);
+	if (pointer->width == 0 || pointer->height == 0)
+		return pr_pointer_set_null(context);
+	pc->cb.pointer(pc->cb.user, ((PrPointer*)pointer)->pixels, pointer->width, pointer->height,
+	               pointer->xPos, pointer->yPos);
 	return TRUE;
 }
 
-static BOOL pr_pointer_set_simple(rdpContext* context)
+static BOOL pr_pointer_set_default(rdpContext* context)
 {
-	WINPR_UNUSED(context);
+	PrContext* pc = pr_ctx(context);
+	pc->cb.pointer(pc->cb.user, NULL, 0, 0, 0, 0);
 	return TRUE;
 }
 
@@ -615,6 +666,39 @@ static UINT pr_clip_server_data_request(CliprdrClientContext* clip,
 }
 
 /* ------------------------------------------------------------------------ */
+/* Video. Servers may send H.264, which the device's decoder handles. Not every
+ * decoder copes: some hold pictures back, which leaves the desktop a step
+ * behind. Then connect again and do without. */
+
+/* A decoder that fails this soon isn't going to work, and neither is one that
+ * fails twice. Once may be Android taking it away while the app is out of sight. */
+#define PR_VIDEO_TRIAL_MS 10000
+
+static void pr_decode_result(RdpgfxClientContext* gfx, UINT16 codec,
+                             const FREERDP_DECODE_RESULT* result, UINT64 ns)
+{
+	PrContext* pc = pr_ctx(((rdpGdi*)gfx->custom)->context);
+	if (pc->decode_result)
+		pc->decode_result(gfx, codec, result, ns);
+	/* RDP sends whole pictures, so each should come out at once. */
+	if (result->status == FREERDP_DECODE_PICTURE || atomic_exchange(&pc->video_failed, true))
+		return;
+	LOG("video: %s %s", result->backend ? result->backend : "the decoder",
+	    result->status == FREERDP_DECODE_NO_PICTURE ? "holds pictures back" : "failed");
+	(void)SetEvent(pc->wake);
+}
+
+/* Whether to offer H.264. */
+static BOOL pr_set_video(PrContext* pc, BOOL on)
+{
+	rdpSettings* settings = pc->common.context.settings;
+	pc->video = on;
+	return freerdp_settings_set_bool(settings, FreeRDP_GfxH264, on) &&
+	       freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, on) &&
+	       freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, on);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Channels */
 
 static void pr_on_channel_connected(void* context, const ChannelConnectedEventArgs* e)
@@ -638,7 +722,15 @@ static void pr_on_channel_connected(void* context, const ChannelConnectedEventAr
 		pc->clip->ServerFormatDataResponse = pr_clip_server_data_response;
 	}
 	else
+	{
 		freerdp_client_OnChannelConnectedEventHandler(context, e);
+		RdpgfxClientContext* gfx = (RdpgfxClientContext*)e->pInterface;
+		if (strcmp(e->name, RDPGFX_DVC_CHANNEL_NAME) == 0 && gfx->custom)
+		{
+			pc->decode_result = gfx->DecodeResult;
+			gfx->DecodeResult = pr_decode_result;
+		}
+	}
 }
 
 static void pr_on_channel_disconnected(void* context, const ChannelDisconnectedEventArgs* e)
@@ -665,7 +757,8 @@ static BOOL pr_pre_connect(freerdp* instance)
 {
 	rdpContext* context = instance->context;
 	rdpSettings* settings = context->settings;
-	if (!freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_ANDROID))
+	/* Not OSMAJORTYPE_ANDROID: GNOME Remote Desktop up to 50 gives that no sound. */
+	if (!freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_UNIX))
 		return FALSE;
 	if (!freerdp_settings_set_uint32(settings, FreeRDP_OsMinorType, OSMINORTYPE_UNSPECIFIED))
 		return FALSE;
@@ -684,12 +777,12 @@ static BOOL pr_post_connect(freerdp* instance)
 		return FALSE;
 
 	rdpPointer pointer = { 0 };
-	pointer.size = sizeof(rdpPointer);
+	pointer.size = sizeof(PrPointer);
 	pointer.New = pr_pointer_new;
 	pointer.Free = pr_pointer_free;
 	pointer.Set = pr_pointer_set;
-	pointer.SetNull = pr_pointer_set_simple;
-	pointer.SetDefault = pr_pointer_set_simple;
+	pointer.SetNull = pr_pointer_set_null;
+	pointer.SetDefault = pr_pointer_set_default;
 	pointer.SetPosition = pr_pointer_set_position;
 	graphics_register_pointer(context->graphics, &pointer);
 
@@ -741,6 +834,16 @@ static DWORD pr_verify_changed_certificate(freerdp* instance, const char* host, 
 	                          pr_str(new_fingerprint), 1, pr_str(old_fingerprint), flags);
 }
 
+static void pr_forget_sign_in(PrContext* pc)
+{
+	if (pc->password)
+		SecureZeroMemory(pc->password, strlen(pc->password));
+	free(pc->username);
+	free(pc->password);
+	free(pc->domain);
+	pc->username = pc->password = pc->domain = NULL;
+}
+
 static BOOL pr_authenticate(freerdp* instance, char** username, char** password, char** domain,
                             rdp_auth_reason reason)
 {
@@ -750,6 +853,16 @@ static BOOL pr_authenticate(freerdp* instance, char** username, char** password,
 		return FALSE;
 	if (*username && **username && *password && **password)
 		return TRUE;
+	if (pc->reconnecting && pc->password)
+	{
+		free(*username);
+		free(*password);
+		free(*domain);
+		*username = _strdup(pc->username);
+		*password = _strdup(pc->password);
+		*domain = _strdup(pc->domain);
+		return *username && *password && *domain;
+	}
 
 	char user_buf[512] = { 0 }, pass_buf[512] = { 0 }, dom_buf[512] = { 0 };
 	if (!pc->cb.authenticate(pc->cb.user, pr_str(*username), pr_str(*domain), user_buf,
@@ -763,8 +876,19 @@ static BOOL pr_authenticate(freerdp* instance, char** username, char** password,
 	*username = _strdup(user_buf);
 	*password = _strdup(pass_buf);
 	*domain = _strdup(dom_buf);
+	pr_forget_sign_in(pc);
+	pc->username = _strdup(user_buf);
+	pc->password = _strdup(pass_buf);
+	pc->domain = _strdup(dom_buf);
 	SecureZeroMemory(pass_buf, sizeof(pass_buf));
-	return *username && *password && *domain;
+	return *username && *password && *domain && pc->username && pc->password && pc->domain;
+}
+
+/* The settings are back to what they were before connecting. */
+static BOOL pr_redirect(freerdp* instance)
+{
+	PrContext* pc = pr_ctx(instance->context);
+	return pr_set_video(pc, pc->video);
 }
 
 static BOOL pr_client_new(freerdp* instance, rdpContext* context)
@@ -777,6 +901,7 @@ static BOOL pr_client_new(freerdp* instance, rdpContext* context)
 	instance->VerifyChangedCertificateEx = pr_verify_changed_certificate;
 	instance->AuthenticateEx = pr_authenticate;
 	instance->LoadChannels = freerdp_client_load_channels;
+	instance->Redirect = pr_redirect;
 	return TRUE;
 }
 
@@ -794,6 +919,7 @@ static void pr_client_free(freerdp* instance, rdpContext* context)
 	pc->input_lock_ready = FALSE;
 	free(pc->input);
 	pc->input = NULL;
+	pr_forget_sign_in(pc);
 	if (pc->wake)
 		(void)CloseHandle(pc->wake);
 	pc->wake = NULL;
@@ -802,7 +928,7 @@ static void pr_client_free(freerdp* instance, rdpContext* context)
 /* ------------------------------------------------------------------------ */
 /* API used by jni.c */
 
-PrContext* pr_new(int argc, char** argv, const PrCallbacks* cb)
+PrContext* pr_new(int argc, char** argv, int video, const PrCallbacks* cb)
 {
 	RDP_CLIENT_ENTRY_POINTS ep = { 0 };
 	ep.Version = RDP_CLIENT_INTERFACE_VERSION;
@@ -823,7 +949,7 @@ PrContext* pr_new(int argc, char** argv, const PrCallbacks* cb)
 	pc->input_lock_ready = TRUE;
 
 	int status = freerdp_client_settings_parse_command_line(context->settings, argc, argv, FALSE);
-	if (status != 0 || !pc->wake)
+	if (status != 0 || !pc->wake || !pr_set_video(pc, video && !atomic_load(&g_no_video)))
 	{
 		freerdp_client_context_free(context);
 		return NULL;
@@ -844,6 +970,85 @@ void pr_stop(PrContext* pc)
 	(void)SetEvent(pc->wake);
 }
 
+/* Whether the session ended because the connection was lost, rather than the
+ * server or the user ending it. */
+static BOOL pr_dropped(PrContext* pc)
+{
+	const UINT32 info = freerdp_error_info(pc->common.context.instance);
+	return (info == ERRINFO_SUCCESS || info == ERRINFO_GRAPHICS_SUBSYSTEM_FAILED) &&
+	       freerdp_get_last_error(&pc->common.context) != FREERDP_ERROR_CONNECT_CANCELLED;
+}
+
+/* Trying these again could lock the account. */
+static BOOL pr_refused(UINT32 error)
+{
+	switch (error)
+	{
+		case FREERDP_ERROR_CONNECT_LOGON_FAILURE:
+		case FREERDP_ERROR_CONNECT_CLIENT_REVOKED:
+		case FREERDP_ERROR_CONNECT_WRONG_PASSWORD:
+		case FREERDP_ERROR_CONNECT_ACCESS_DENIED:
+		case FREERDP_ERROR_CONNECT_ACCOUNT_RESTRICTION:
+		case FREERDP_ERROR_CONNECT_ACCOUNT_LOCKED_OUT:
+		case FREERDP_ERROR_CONNECT_ACCOUNT_DISABLED:
+		case FREERDP_ERROR_CONNECT_ACCOUNT_EXPIRED:
+		case FREERDP_ERROR_CONNECT_PASSWORD_EXPIRED:
+		case FREERDP_ERROR_CONNECT_PASSWORD_MUST_CHANGE:
+		case FREERDP_ERROR_CONNECT_PASSWORD_CERTAINLY_EXPIRED:
+		case FREERDP_ERROR_CONNECT_LOGON_TYPE_NOT_GRANTED:
+		case FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS:
+		case FREERDP_ERROR_CONNECT_CANCELLED:
+			return TRUE;
+		default:
+			return FALSE;
+	}
+}
+
+/* Connects again, for as long as the app wants to try. Returns 0 once
+ * connected, or the error to end with. */
+static UINT32 pr_reconnect(PrContext* pc)
+{
+	rdpContext* context = &pc->common.context;
+	const UINT32 dropped = freerdp_get_last_error(context);
+	pc->reconnecting = TRUE;
+	const BOOL failed = atomic_load(&pc->video_failed);
+	/* If it dropped this early, the decoder may be why. */
+	const BOOL give_up = GetTickCount64() - pc->connected_ms < PR_VIDEO_TRIAL_MS ||
+	                     (failed && pc->video_failed_before);
+	pc->video_failed_before |= failed;
+	if (give_up)
+	{
+		if (failed)
+			atomic_store(&g_no_video, true);
+		(void)pr_set_video(pc, FALSE);
+	}
+	LOG("%s%s", failed ? "connecting again for the video" : "the connection was lost",
+	    give_up ? ", without H.264" : "");
+	for (int first = 1; pc->cb.retry(pc->cb.user, first) && !atomic_load(&pc->stop); first = 0)
+	{
+		freerdp_set_last_error_ex(context, FREERDP_ERROR_SUCCESS, __func__, __FILE__, __LINE__);
+		if (freerdp_reconnect(context->instance))
+		{
+			/* What was done meanwhile was for a desktop that wasn't there. */
+			EnterCriticalSection(&pc->input_lock);
+			pc->input_len = 0;
+			LeaveCriticalSection(&pc->input_lock);
+			pc->held = 0;
+			atomic_store(&pc->video_failed, false);
+			freerdp_set_last_error_ex(context, FREERDP_ERROR_SUCCESS, __func__, __FILE__, __LINE__);
+			pc->connected_ms = GetTickCount64();
+			LOG("connected again");
+			pc->cb.connected(pc->cb.user);
+			return 0;
+		}
+		const UINT32 error = freerdp_get_last_error(context);
+		LOG("connecting again failed: %s", pr_error_name(error));
+		if (pr_refused(error))
+			return error;
+	}
+	return dropped ? dropped : FREERDP_ERROR_CONNECT_TRANSPORT_FAILED;
+}
+
 uint32_t pr_run(PrContext* pc)
 {
 	rdpContext* context = &pc->common.context;
@@ -859,7 +1064,9 @@ uint32_t pr_run(PrContext* pc)
 			return 0;
 		return error ? error : 0xFFFFFFFF;
 	}
+	pc->connected_ms = GetTickCount64();
 
+	uint32_t lost = 0;
 	while (!atomic_load(&pc->stop) && !freerdp_shall_disconnect_context(context))
 	{
 		HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { 0 };
@@ -876,11 +1083,20 @@ uint32_t pr_run(PrContext* pc)
 			(void)ResetEvent(pc->wake);
 		pr_service_clip(pc);
 		pr_service_input(pc);
-		if (atomic_load(&pc->stop) || !freerdp_check_event_handles(context))
+		if (atomic_load(&pc->stop))
+			break;
+		const BOOL alive = freerdp_check_event_handles(context);
+		if (alive && !atomic_load(&pc->video_failed))
+			continue;
+		if (!alive && !pr_dropped(pc))
+			break;
+		lost = pr_reconnect(pc);
+		if (lost)
 			break;
 	}
 
-	const uint32_t error = atomic_load(&pc->stop) ? 0 : freerdp_get_last_error(context);
+	const uint32_t error =
+	    atomic_load(&pc->stop) ? 0 : lost ? lost : freerdp_get_last_error(context);
 	freerdp_disconnect(instance);
 	return error;
 }

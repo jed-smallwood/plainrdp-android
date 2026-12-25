@@ -1,0 +1,241 @@
+FreeRDP configures its H.264 decoder for 320x240, whatever the desktop's size.
+Give it the real size, and room for a large keyframe. Also accept decoders
+without a low-latency mode, which Android 11 otherwise refuses to set up. And
+start it with the first picture: FreeRDP opens two for every session, and on
+MediaTek each keeps a CPU core busy until it gets one, even without H.264.
+
+After GNOME Remote Desktop hands a connection over, reconnect from the start:
+what it gave out for that works only once.
+
+--- a/libfreerdp/codec/h264_mediacodec.c
++++ b/libfreerdp/codec/h264_mediacodec.c
+@@ -147,7 +147,7 @@
+ }
+ 
+ WINPR_ATTR_NODISCARD
+-static AMediaFormat* mediacodec_format_new(wLog* log, int width, int height)
++static AMediaFormat* mediacodec_format_new(wLog* log, int width, int height, BOOL lowLatency)
+ {
+ 	const char* media_format = nullptr;
+ 	AMediaFormat* format = AMediaFormat_new();
+@@ -161,8 +161,13 @@
+ 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, width);
+ 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, height);
+ 	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, COLOR_FormatYUV420Planar);
++	/* The default follows the size above, and may be too small for a keyframe. */
++	AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, 4 * 1024 * 1024);
+ 	/* Low-latency decode for remote desktop: drop frame reordering, ask for realtime scheduling. */
+-	AMediaFormat_setInt32(format, MEDIACODEC_KEY_LOW_LATENCY, 1);
++	if (lowLatency)
++		AMediaFormat_setInt32(format, MEDIACODEC_KEY_LOW_LATENCY, 1);
++	/* The same on older MediaTek devices. Others ignore it. */
++	AMediaFormat_setInt32(format, "vdec-lowlatency", 1);
+ 	if (__builtin_available(android 28, *))
+ 		AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_PRIORITY, 0);
+ 
+@@ -1031,6 +1036,96 @@
+ 	return TRUE;
+ }
+ 
++/* On failure the context stays, without a decoder. */
++WINPR_ATTR_NODISCARD
++static BOOL mediacodec_open(H264_CONTEXT* h264)
++{
++	media_status_t status = AMEDIA_OK;
++	H264_CONTEXT_MEDIACODEC* sys = (H264_CONTEXT_MEDIACODEC*)h264->pSystemData;
++	WINPR_ASSERT(sys);
++
++	if ((h264->width >= (UINT32)MEDIACODEC_MINIMUM_WIDTH) &&
++	    (h264->height >= (UINT32)MEDIACODEC_MINIMUM_HEIGHT))
++	{
++		sys->width = sys->outputWidth = WINPR_ASSERTING_INT_CAST(int32_t, h264->width);
++		sys->height = sys->outputHeight = WINPR_ASSERTING_INT_CAST(int32_t, h264->height);
++	}
++
++	sys->decoder = AMediaCodec_createDecoderByType(CODEC_NAME);
++	if (sys->decoder == nullptr)
++	{
++		WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_createCodecByName failed");
++		goto EXCEPTION;
++	}
++
++	/* Codec name is purely informational; skip logging it below that instead of failing init. */
++	if (__builtin_available(android 28, *))
++	{
++		char* codec_name = nullptr;
++		status = AMediaCodec_getName(sys->decoder, &codec_name);
++		if (status != AMEDIA_OK)
++		{
++			WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_getName failed: %d", status);
++			goto EXCEPTION;
++		}
++
++		WLog_Print(h264->log, WLOG_DEBUG, "MediaCodec using %s codec [%s]", CODEC_NAME, codec_name);
++		AMediaCodec_releaseName(sys->decoder, codec_name);
++	}
++	else
++		WLog_Print(h264->log, WLOG_DEBUG, "MediaCodec using %s codec", CODEC_NAME);
++
++	set_mediacodec_format(h264, &sys->inputFormat,
++	                      mediacodec_format_new(h264->log, sys->width, sys->height, TRUE));
++
++	status = AMediaCodec_configure(sys->decoder, sys->inputFormat, nullptr, nullptr, 0);
++	if (status != AMEDIA_OK)
++	{
++		/* Android 11 refuses it for decoders without a low-latency mode. */
++		WLog_Print(h264->log, WLOG_DEBUG, "MediaCodec has no low-latency mode");
++		mediacodec_warn(h264->log, AMediaCodec_delete(sys->decoder), "AMediaCodec_delete");
++		sys->decoder = AMediaCodec_createDecoderByType(CODEC_NAME);
++		if (sys->decoder == nullptr)
++			goto EXCEPTION;
++		set_mediacodec_format(h264, &sys->inputFormat,
++		                      mediacodec_format_new(h264->log, sys->width, sys->height, FALSE));
++		status = AMediaCodec_configure(sys->decoder, sys->inputFormat, nullptr, nullptr, 0);
++	}
++	if (status != AMEDIA_OK)
++	{
++		WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_configure failed: %d", status);
++		goto EXCEPTION;
++	}
++
++	if (update_mediacodec_inputformat(h264) < 0)
++	{
++		WLog_Print(h264->log, WLOG_ERROR, "MediaCodec failed updating input format");
++		goto EXCEPTION;
++	}
++
++	if (update_mediacodec_outputformat(h264) < 0)
++	{
++		WLog_Print(h264->log, WLOG_ERROR, "MediaCodec failed updating output format");
++		goto EXCEPTION;
++	}
++
++	WLog_Print(h264->log, WLOG_DEBUG, "Starting MediaCodec");
++	status = AMediaCodec_start(sys->decoder);
++	if (status != AMEDIA_OK)
++	{
++		WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_start failed %d", status);
++		goto EXCEPTION;
++	}
++
++	sys->decoderStarted = TRUE;
++	return TRUE;
++EXCEPTION:
++	if (sys->decoder)
++		mediacodec_warn(h264->log, AMediaCodec_delete(sys->decoder), "AMediaCodec_delete");
++	sys->decoder = nullptr;
++	return FALSE;
++}
++
+ WINPR_ATTR_NODISCARD
+ static int mediacodec_decompress(H264_CONTEXT* h264, const BYTE* pSrcData, UINT32 SrcSize)
+ {
+@@ -1051,6 +1146,9 @@
+ 		return -1;
+ 	}
+ 
++	if (!sys->decoderStarted && !mediacodec_open(h264))
++		return -1;
++
+ 	if ((sys->width != WINPR_ASSERTING_INT_CAST(int32_t, h264->width)) ||
+ 	    (sys->height != WINPR_ASSERTING_INT_CAST(int32_t, h264->height)))
+ 	{
+@@ -1298,8 +1396,6 @@
+ WINPR_ATTR_NODISCARD
+ static BOOL mediacodec_init(H264_CONTEXT* h264)
+ {
+-	media_status_t status = AMEDIA_OK;
+-
+ 	WINPR_ASSERT(h264);
+ 
+ 	WLog_Print(h264->log, WLOG_DEBUG, "Initializing MediaCodec");
+@@ -1332,61 +1428,8 @@
+ 		return TRUE;
+ 	}
+ 
+-	sys->decoder = AMediaCodec_createDecoderByType(CODEC_NAME);
+-	if (sys->decoder == nullptr)
+-	{
+-		WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_createCodecByName failed");
+-		goto EXCEPTION;
+-	}
+-
+-	/* Codec name is purely informational; skip logging it below that instead of failing init. */
+-	if (__builtin_available(android 28, *))
+-	{
+-		char* codec_name = nullptr;
+-		status = AMediaCodec_getName(sys->decoder, &codec_name);
+-		if (status != AMEDIA_OK)
+-		{
+-			WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_getName failed: %d", status);
+-			goto EXCEPTION;
+-		}
+-
+-		WLog_Print(h264->log, WLOG_DEBUG, "MediaCodec using %s codec [%s]", CODEC_NAME, codec_name);
+-		AMediaCodec_releaseName(sys->decoder, codec_name);
+-	}
+-	else
+-		WLog_Print(h264->log, WLOG_DEBUG, "MediaCodec using %s codec", CODEC_NAME);
+-
+-	set_mediacodec_format(h264, &sys->inputFormat,
+-	                      mediacodec_format_new(h264->log, sys->width, sys->height));
+-
+-	status = AMediaCodec_configure(sys->decoder, sys->inputFormat, nullptr, nullptr, 0);
+-	if (status != AMEDIA_OK)
+-	{
+-		WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_configure failed: %d", status);
+-		goto EXCEPTION;
+-	}
+-
+-	if (update_mediacodec_inputformat(h264) < 0)
+-	{
+-		WLog_Print(h264->log, WLOG_ERROR, "MediaCodec failed updating input format");
+-		goto EXCEPTION;
+-	}
+-
+-	if (update_mediacodec_outputformat(h264) < 0)
+-	{
+-		WLog_Print(h264->log, WLOG_ERROR, "MediaCodec failed updating output format");
+-		goto EXCEPTION;
+-	}
+-
+-	WLog_Print(h264->log, WLOG_DEBUG, "Starting MediaCodec");
+-	status = AMediaCodec_start(sys->decoder);
+-	if (status != AMEDIA_OK)
+-	{
+-		WLog_Print(h264->log, WLOG_ERROR, "AMediaCodec_start failed %d", status);
+-		goto EXCEPTION;
+-	}
+-
+-	sys->decoderStarted = TRUE;
++	/* mediacodec_open() starts the decoder with the first picture: some keep a CPU core busy
++	 * until they get one, and a context may never be used. */
+ 	return TRUE;
+ EXCEPTION:
+ 	mediacodec_uninit(h264);
+--- a/libfreerdp/core/connection.c
++++ b/libfreerdp/core/connection.c
+@@ -801,15 +801,19 @@
+ 	const rdpSettings* settings = rdp->settings;
+ 	WINPR_ASSERT(settings);
+ 
+-	if (!rdp->originalSettings || !freerdp_settings_get_bool(settings, FreeRDP_RdstlsSecurity))
++	if (!rdp->originalSettings || (rdp->redirectionCount == 0))
+ 		return TRUE;
+-	if ((freerdp_settings_get_uint32(settings, FreeRDP_RedirectionFlags) &
+-	     LB_PASSWORD_IS_PK_ENCRYPTED) == 0)
++	/* The routing token and password of GNOME Remote Desktop work only once too. */
++	const UINT32 flags = freerdp_settings_get_uint32(settings, FreeRDP_RedirectionFlags);
++	const BOOL rdstls = freerdp_settings_get_bool(settings, FreeRDP_RdstlsSecurity) &&
++	                    ((flags & LB_PASSWORD_IS_PK_ENCRYPTED) != 0);
++	const UINT32 handover = LB_LOAD_BALANCE_INFO | LB_PASSWORD | LB_TARGET_CERTIFICATE;
++	if (!rdstls && ((flags & handover) != handover))
+ 		return TRUE;
+ 
+ 	WINPR_ASSERT(rdp->context);
+ 	WINPR_ASSERT(rdp->context->instance);
+-	WLog_INFO(TAG, "the redirection used a one-time RDSTLS token, reconnecting through %s",
++	WLog_INFO(TAG, "the redirection used a one-time token, reconnecting through %s",
+ 	          freerdp_settings_get_string(rdp->originalSettings, FreeRDP_ServerHostname));
+ 
+ 	freerdp_channels_disconnect(rdp->context->channels, rdp->context->instance);

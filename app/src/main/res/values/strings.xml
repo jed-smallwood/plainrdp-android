@@ -43,6 +43,7 @@
     <string name="no_sessions_message">Choose a connection, or type a computer\'s name in Quick Connect.</string>
     <string name="show_session">Show</string>
     <string name="connecting">Connecting…</string>
+    <string name="reconnecting">Reconnecting…</string>
     <string name="reconnect">Reconnect</string>
     <string name="disconnect_from">Disconnect from %1$s</string>
     <string name="close_named">Close %1$s</string>

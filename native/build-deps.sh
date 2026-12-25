@@ -4,7 +4,7 @@
 #
 #   native/build-deps.sh [abi...]     default: arm64-v8a x86_64
 #
-# Needs the NDK and CMake from the Android SDK, perl and make.
+# Needs the NDK and CMake from the Android SDK, perl, make and patch.
 # ANDROID_HOME defaults to ~/Android/Sdk, JOBS to the number of CPUs.
 set -euo pipefail
 
@@ -50,6 +50,7 @@ build() {
     mkdir -p "$dir" "$out"
     tar xzf "$work/openssl-$OPENSSL.tar.gz" -C "$dir"
     tar xzf "$work/freerdp-$FREERDP.tar.gz" -C "$dir"
+    patch -s -p1 -d "$dir/freerdp-$FREERDP" <"$here/freerdp.patch"
 
     echo "== $abi: OpenSSL $OPENSSL"
     (
@@ -77,6 +78,7 @@ build() {
             -DWITH_X11=OFF -DWITH_WAYLAND=OFF -DWITH_FUSE=OFF -DWITH_KRB5=OFF \
             -DWITH_PCSC=OFF -DWITH_SMARTCARD_EMULATE=OFF -DWITH_JSON_DISABLED=ON \
             -DWITH_FFMPEG=OFF -DWITH_SWSCALE=OFF -DWITH_OPENH264=OFF \
+            -DWITH_MEDIACODEC=ON \
             -DWITH_INTERNAL_RC4=ON -DWITH_INTERNAL_MD4=ON -DWITH_INTERNAL_MD5=ON \
             -DCHANNEL_URBDRC=OFF -DCHANNEL_RDPECAM=OFF -DCHANNEL_PRINTER=OFF \
             -DCHANNEL_SMARTCARD=OFF -DCHANNEL_TSMF=OFF -DCHANNEL_REMDESK=OFF \

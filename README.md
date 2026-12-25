@@ -22,7 +22,7 @@ friendly app around it. There's a
 
 > [!NOTE]
 > This is early work. It isn't on Google Play yet, so for now you
-> [build it yourself](#build). There's no sound yet.
+> [build it yourself](#build).
 
 ## What it does
 
@@ -34,6 +34,10 @@ friendly app around it. There's a
   sit in a row above the on-screen keyboard.
 - **Copy and paste works.** Copy text or a picture on one side, and paste it on
   the other.
+- **Sound and smooth video.** You hear the computer on the tablet, and the
+  tablet's own video decoder does the work if it can handle the desktop's size.
+- **Comes back by itself.** If the connection drops, or you've been in another
+  app, PlainRDP connects again and shows you the same desktop.
 - **Types the second login for you.** If the remote desktop has a login screen of
   its own, such as GNOME's, Desktop Login types a saved login into it. Set it up
   in the connection's settings.

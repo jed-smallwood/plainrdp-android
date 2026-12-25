@@ -27,7 +27,16 @@ typedef struct
 	int (*authenticate)(void* user, const char* username, const char* domain, char* user_out,
 	                    size_t user_len, char* pass_out, size_t pass_len, char* domain_out,
 	                    size_t domain_len);
+	/* Also after each reconnect. */
 	void (*connected)(void* user);
+	/* The connection dropped (first), or connecting again failed. Blocks until
+	 * it's time to try, and returns 1; or returns 0 to give up. */
+	int (*retry)(void* user, int first);
+	/* The mouse pointer has a new shape: BGRA pixels, not premultiplied, and
+	 * the spot in them that points. NULL is the usual arrow, and a width of 0
+	 * hides it. Any thread. */
+	void (*pointer)(void* user, const uint8_t* pixels, uint32_t width, uint32_t height, uint32_t x,
+	                uint32_t y);
 	/* Something was copied on the computer. Any thread. */
 	void (*copied)(void* user, PrClip kind, const void* data, size_t size);
 	/* The computer pastes what pr_offer_clip offered. Returns its bytes to
@@ -37,9 +46,9 @@ typedef struct
 
 typedef struct PrContext PrContext;
 
-/* Parses FreeRDP command-line style arguments (argv[0] is ignored).
- * Returns NULL if they're invalid. */
-PrContext* pr_new(int argc, char** argv, const PrCallbacks* cb);
+/* Parses FreeRDP command-line style arguments (argv[0] is ignored). video is
+ * whether to offer H.264. Returns NULL if they're invalid. */
+PrContext* pr_new(int argc, char** argv, int video, const PrCallbacks* cb);
 /* Not while pr_run is running. */
 void pr_free(PrContext* pc);
 
