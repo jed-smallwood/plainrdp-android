@@ -9,17 +9,19 @@ import kotlin.math.hypot
 
 /**
  * Fingers on the desktop:
- * - tap clicks, and drag drags;
- * - touch and hold, or a tap with two fingers, right-clicks;
- * - two fingers scroll, and pinching zooms. When zoomed in, two fingers move
- *   the picture first, and scroll once its edge is reached.
+ * - tap clicks, and one or two fingers scroll;
+ * - touch and hold, then drag, drags;
+ * - touch and hold, then let go, right-clicks, and so does a tap with two
+ *   fingers;
+ * - pinching zooms. When zoomed in, scrolling moves the picture first, and
+ *   what's in it once the picture's edge is reached.
  */
 class TouchInput(
     private val view: View,
     private val viewport: Viewport,
     private val input: () -> RemoteInput?,
 ) {
-    private enum class State { Idle, OneDown, Dragging, TwoDown, Scrolling, Pinching, Finished }
+    private enum class State { Idle, OneDown, Held, Dragging, TwoDown, Scrolling, Pinching, Finished }
 
     private var state = State.Idle
     private var startX = 0f
@@ -41,9 +43,8 @@ class TouchInput(
     private val notch = NOTCH_DP * view.resources.displayMetrics.density
 
     private val longPress = Runnable {
-        state = State.Finished
+        state = State.Held
         view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        click(MouseButton.Right, startX, startY)
     }
 
     fun onTouch(event: MotionEvent) {
@@ -67,7 +68,8 @@ class TouchInput(
 
             MotionEvent.ACTION_POINTER_DOWN -> {
                 view.removeCallbacks(longPress)
-                if (state == State.OneDown && event.pointerCount == 2) {
+                // The first finger may have moved a little before the second landed.
+                if ((state == State.OneDown || state == State.Scrolling) && event.pointerCount == 2) {
                     state = State.TwoDown
                     startX = centreX(event)
                     startY = centreY(event)
@@ -92,6 +94,8 @@ class TouchInput(
                     tapX = startX
                     tapY = startY
                     tapTime = event.eventTime
+                } else if (state == State.Held) {
+                    click(MouseButton.Right, startX, startY)
                 }
                 finish()
                 state = State.Idle
@@ -105,14 +109,10 @@ class TouchInput(
     }
 
     private fun onMove(event: MotionEvent) {
-        if (state == State.OneDown && hypot(event.x - lastX, event.y - lastY) > slop) {
-            view.removeCallbacks(longPress)
-            state = State.Dragging
-            move(startX, startY)
-            input()?.button(MouseButton.Left, true)
+        if (event.pointerCount < 2) {
+            onMoveOne(event)
+            return
         }
-        if (state == State.Dragging) move(event.x, event.y)
-        if (event.pointerCount < 2) return
 
         val x = centreX(event)
         val y = centreY(event)
@@ -142,6 +142,27 @@ class TouchInput(
         lastX = x
         lastY = y
         lastSpan = span
+    }
+
+    private fun onMoveOne(event: MotionEvent) {
+        val moved = hypot(event.x - lastX, event.y - lastY) > slop
+        if (state == State.OneDown && moved) {
+            view.removeCallbacks(longPress)
+            state = State.Scrolling
+            // The wheel goes to what's under the pointer.
+            move(startX, startY)
+        } else if (state == State.Held && moved) {
+            state = State.Dragging
+            move(startX, startY)
+            input()?.button(MouseButton.Left, true)
+        }
+        if (state == State.Dragging) {
+            move(event.x, event.y)
+        } else if (state == State.Scrolling) {
+            scroll(event.x - lastX, event.y - lastY)
+            lastX = event.x
+            lastY = event.y
+        }
     }
 
     /** Moves what's on the screen with the fingers: the picture first, then what's in it. */

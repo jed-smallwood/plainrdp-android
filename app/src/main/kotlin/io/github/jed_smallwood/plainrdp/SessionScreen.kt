@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
@@ -89,7 +90,11 @@ fun SessionScreen(session: OpenSession, scale: Int, onBack: () -> Unit) {
                 KeyBar(input, onHide = { typing = false })
             }
         } else {
-            KeyboardButton(Modifier.align(Alignment.CenterEnd)) { typing = true }
+            SessionButtons(
+                Modifier.align(Alignment.CenterEnd),
+                onOverview = onBack,
+                onKeyboard = { typing = true },
+            )
         }
     }
 }
@@ -101,26 +106,39 @@ private fun HideSystemBars() {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        // Swiping them in shows them on a dark shade, where dark icons are lost.
+        val lightStatus = controller.isAppearanceLightStatusBars
+        val lightNavigation = controller.isAppearanceLightNavigationBars
+        controller.isAppearanceLightStatusBars = false
+        controller.isAppearanceLightNavigationBars = false
         controller.hide(WindowInsetsCompat.Type.systemBars())
-        onDispose { controller.show(WindowInsetsCompat.Type.systemBars()) }
+        onDispose {
+            controller.isAppearanceLightStatusBars = lightStatus
+            controller.isAppearanceLightNavigationBars = lightNavigation
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 }
 
-/** Slides along the edge, to get out of the way. */
+/** They slide along the edge, to get out of the way. */
 @Composable
-private fun KeyboardButton(modifier: Modifier, onClick: () -> Unit) {
+private fun SessionButtons(modifier: Modifier, onOverview: () -> Unit, onKeyboard: () -> Unit) {
     var offset by rememberSaveable { mutableFloatStateOf(0f) }
     val height = LocalWindowInfo.current.containerSize.height
     val slide = rememberDraggableState { delta ->
         offset = (offset + delta).coerceIn(-height * 0.45f, height * 0.45f)
     }
-    FilledTonalIconButton(
-        onClick = onClick,
-        modifier = modifier
+    Column(
+        modifier
             .offset { IntOffset(0, offset.roundToInt()) }
             .draggable(slide, Orientation.Vertical)
-            .alpha(0.7f),
+            .alpha(0.85f),
     ) {
-        Icon(painterResource(R.drawable.ic_keyboard), stringResource(R.string.show_keyboard))
+        FilledTonalIconButton(onClick = onOverview) {
+            Icon(painterResource(R.drawable.ic_overview), stringResource(R.string.show_overview))
+        }
+        FilledTonalIconButton(onClick = onKeyboard) {
+            Icon(painterResource(R.drawable.ic_keyboard), stringResource(R.string.show_keyboard))
+        }
     }
 }

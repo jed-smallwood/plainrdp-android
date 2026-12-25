@@ -8,13 +8,14 @@ In a session:
 
 | To | Do this |
 | --- | --- |
-| Click, double-click, drag | Tap, tap twice, drag with one finger |
-| Right-click | Touch and hold, or tap with two fingers |
-| Scroll | Drag with two fingers |
-| Zoom | Pinch; then drag with two fingers to move around |
-| Type | Tap the keyboard button, which slides along the edge |
+| Click, double-click | Tap, tap twice |
+| Scroll | Drag with one or two fingers |
+| Drag, select text | Touch and hold, then drag |
+| Right-click | Touch and hold, then let go, or tap with two fingers |
+| Zoom | Pinch; then drag to move around |
+| Type | Tap the keyboard button. It and the Overview button slide along the edge |
 | Press Ctrl+C and the like | Tap Ctrl, then C. Touch and hold Ctrl to keep it down |
-| Go to the Overview | Go back. The session stays open; close it there |
+| Go to the Overview | Tap the Overview button, or go back. The session stays open; close it there |
 
 Hardware keyboards, mice and trackpads work too.
 

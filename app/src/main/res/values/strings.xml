@@ -54,6 +54,7 @@
     <string name="disconnect_message">Your apps there may keep running.</string>
     <string name="disconnect">Disconnect</string>
 
+    <string name="show_overview">Show Overview</string>
     <string name="show_keyboard">Show Keyboard</string>
     <string name="hide_keyboard">Hide Keyboard</string>
     <string name="key_left">Left</string>
