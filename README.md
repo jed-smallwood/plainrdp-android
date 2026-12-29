@@ -74,7 +74,7 @@ The menu button slides along the edge, to get out of the way.
 ## Build
 
 PlainRDP needs Android 11 or newer. To build it on Linux, you need a JDK (21)
-and the Android SDK with NDK 29.0.14206865 and CMake 3.31.6. Build FreeRDP and
+and the Android SDK with NDK 30.0.16248370 and CMake 4.4.5. Build FreeRDP and
 OpenSSL once first; it takes a few minutes:
 
 ```sh

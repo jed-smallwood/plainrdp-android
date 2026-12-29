@@ -8,13 +8,13 @@
 # ANDROID_HOME defaults to ~/Android/Sdk, JOBS to the number of CPUs.
 set -euo pipefail
 
-FREERDP=3.35.0
-FREERDP_SHA256=573106e98d0a5cc74d7321ac0966bc0a73a5e02f2c0acca72a2de30fbe39acb8
-OPENSSL=4.0.4
-OPENSSL_SHA256=88224ea8adb1e1802465e2c9095decc7ab8b44b55b9bcf734745bfc2acfa4cd2
+FREERDP=3.35.1
+FREERDP_SHA256=c9d237918f6ddb0823710ecb9e1e4ff3a4ccf6d0125a444dbf4dac7f0f20fbdb
+OPENSSL=4.1.1
+OPENSSL_SHA256=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
 # Keep these the same as in app/build.gradle.kts.
-NDK=29.0.14206865
-CMAKE=3.31.6
+NDK=30.0.16248370
+CMAKE=4.4.5
 API=30
 
 here=$(cd "$(dirname "$0")" && pwd)
