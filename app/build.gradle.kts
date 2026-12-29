@@ -10,11 +10,11 @@ android {
     }
 
     // Keep these the same as in native/build-deps.sh.
-    ndkVersion = "29.0.14206865"
+    ndkVersion = "30.0.16248370"
     externalNativeBuild {
         cmake {
             path = file("../native/CMakeLists.txt")
-            version = "3.31.6"
+            version = "4.4.5"
         }
     }
 

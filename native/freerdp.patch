@@ -1,8 +1,8 @@
 FreeRDP configures its H.264 decoder for 320x240, whatever the desktop's size.
 Give it the real size, and room for a large keyframe. Also accept decoders
 without a low-latency mode, which Android 11 otherwise refuses to set up. And
-start it with the first picture: FreeRDP opens two for every session, and on
-MediaTek each keeps a CPU core busy until it gets one, even without H.264.
+start it with the first picture: FreeRDP opens one for every session, and on
+MediaTek it keeps a CPU core busy until it gets one, even without H.264.
 
 After GNOME Remote Desktop hands a connection over, reconnect from the start:
 what it gave out for that works only once.
@@ -215,7 +215,7 @@ what it gave out for that works only once.
  	mediacodec_uninit(h264);
 --- a/libfreerdp/core/connection.c
 +++ b/libfreerdp/core/connection.c
-@@ -801,15 +801,19 @@
+@@ -812,15 +812,19 @@
  	const rdpSettings* settings = rdp->settings;
  	WINPR_ASSERT(settings);
  
