@@ -27,7 +27,8 @@ friendly app around it. There's a
 ## What it does
 
 - **See everything at once.** The Overview shows every open session, live. Tap
-  one to jump in, and put your own picture behind it all.
+  one to jump in, put your own picture behind it all, and let it show through
+  the tiles if you like.
 - **Made for fingers.** Slide to scroll, pinch to zoom, touch and hold to drag.
 - **Works with a real keyboard, too.** And with mice and trackpads.
 - **The keys tablets leave out.** Esc, Ctrl, Alt, Win, the arrows and F1 to F12

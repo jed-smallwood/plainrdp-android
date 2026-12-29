@@ -32,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -57,6 +59,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,6 +155,7 @@ private fun Sessions(model: AppModel, screen: () -> AppModel.Screen, modifier: M
             items(model.sessions, key = { it.connection.id }) { session ->
                 SessionTile(
                     session,
+                    opacity = if (model.background == null) 1f else model.tileOpacity / 100f,
                     onOpen = { model.open(session.connection, screen()) },
                     onSave = { saving = session.connection }.takeIf { !model.isSaved(session.connection) },
                     onClose = {
@@ -192,6 +198,7 @@ private fun Sessions(model: AppModel, screen: () -> AppModel.Screen, modifier: M
 @Composable
 private fun SessionTile(
     session: OpenSession,
+    opacity: Float,
     onOpen: () -> Unit,
     onSave: (() -> Unit)?,
     onClose: () -> Unit,
@@ -205,20 +212,31 @@ private fun SessionTile(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(shape.coerceIn(1f, 2.4f))
-                .border(3.dp, connection.color.color, TileShape)
                 .clip(TileShape)
                 .clickable(
                     enabled = connected,
                     onClickLabel = stringResource(R.string.show_session),
                     onClick = onOpen,
                 ),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
+            // Only this lets the background through. Notices and the name stay
+            // easy to read.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .alpha(opacity)
+                    .border(3.dp, connection.color.color, TileShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+            ) {
+                if (connected && !session.reconnecting) SessionPicture(session)
+            }
             when {
                 session.reconnecting -> Notice(
                     stringResource(R.string.reconnecting), null,
                 ) { CircularProgressIndicator(Modifier.padding(bottom = 8.dp)) }
-                connected -> SessionPicture(session)
+                connected -> {}
                 session.phase == OpenSession.Phase.Connecting -> Notice(
                     stringResource(R.string.connecting), null,
                 ) { CircularProgressIndicator(Modifier.padding(bottom = 8.dp)) }
@@ -340,6 +358,24 @@ private fun BackgroundButton(model: AppModel, modifier: Modifier) {
                 text = { Text(stringResource(R.string.remove_background)) },
                 onClick = { menu = false; model.removeBackground() },
             )
+            HorizontalDivider()
+            Text(
+                stringResource(R.string.tile_opacity),
+                Modifier.padding(horizontal = 12.dp, vertical = 8.dp).semantics { heading() },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            for (percent in AppModel.TILE_OPACITIES) {
+                val chosen = percent == model.tileOpacity
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.percent, percent)) },
+                    onClick = { menu = false; model.chooseTileOpacity(percent) },
+                    modifier = Modifier.semantics { selected = chosen },
+                    trailingIcon = if (!chosen) null else {
+                        { Icon(painterResource(R.drawable.ic_check), null) }
+                    },
+                )
+            }
         }
     }
 }

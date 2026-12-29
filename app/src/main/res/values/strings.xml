@@ -53,6 +53,8 @@
     <string name="background_picture">Background Picture</string>
     <string name="choose_background">Choose Background Picture…</string>
     <string name="remove_background">Remove Background Picture</string>
+    <string name="tile_opacity">Tile Opacity</string>
+    <string name="percent">%1$d%%</string>
     <string name="picture_failed">Couldn\'t open that picture.</string>
 
     <string name="disconnect_title">Disconnect from %1$s?</string>
