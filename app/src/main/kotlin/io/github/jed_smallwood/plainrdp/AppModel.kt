@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -57,6 +58,12 @@ class AppModel(
     var compact by mutableStateOf(settings.getBoolean(COMPACT, false))
         private set
     var background by mutableStateOf<Bitmap?>(null)
+        private set
+
+    /** How solid the sessions' tiles are over a [background], in percent. */
+    var tileOpacity by mutableIntStateOf(
+        settings.getInt(TILE_OPACITY, 100).takeIf { it in TILE_OPACITIES } ?: 100,
+    )
         private set
 
     init {
@@ -244,6 +251,11 @@ class AppModel(
         backgroundFile.delete()
     }
 
+    fun chooseTileOpacity(percent: Int) {
+        tileOpacity = percent
+        settings.edit().putInt(TILE_OPACITY, percent).apply()
+    }
+
     override fun onConnected(session: OpenSession) {
         // Unless the user has moved on to another one.
         if (!behind.remove(session.connection.id) && showing == null) showing = session
@@ -269,10 +281,13 @@ class AppModel(
     private fun toast(message: Int) =
         Toast.makeText(getApplication(), message, Toast.LENGTH_LONG).show()
 
-    private companion object {
-        const val COMPACT = "compact-sidebar"
-        const val OPEN = "open-sessions"
-        const val CONNECTIONS = "connections"
-        const val SHOWING = "showing"
+    companion object {
+        val TILE_OPACITIES = listOf(100, 85, 80, 75)
+
+        private const val COMPACT = "compact-sidebar"
+        private const val TILE_OPACITY = "tile-opacity"
+        private const val OPEN = "open-sessions"
+        private const val CONNECTIONS = "connections"
+        private const val SHOWING = "showing"
     }
 }
