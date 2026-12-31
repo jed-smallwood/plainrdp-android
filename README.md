@@ -88,6 +88,7 @@ Then open the folder in Android Studio, or:
 
 ```sh
 ./gradlew installDebug       # build and install on a connected tablet or emulator
+./gradlew installRelease     # the same, but faster and smaller
 ./gradlew testDebugUnitTest  # run the tests
 ```
 

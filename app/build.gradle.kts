@@ -32,6 +32,18 @@ android {
         }
     }
 
+    buildTypes {
+        release {
+            // R8 also optimizes the code. What C calls is marked @Keep.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // So it installs over a debug build and keeps its data. Google Play
+            // refuses this key: the app needs its own before it's released.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     buildFeatures {
         compose = true
     }
